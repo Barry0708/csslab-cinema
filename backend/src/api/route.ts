@@ -11,7 +11,7 @@ const enc=new TextEncoder()
 const googleClient=()=>String((env as unknown as {GOOGLE_CLIENT_ID?:string}).GOOGLE_CLIENT_ID||'')
 const googleAdmin=()=>String((env as unknown as {GOOGLE_ADMIN_EMAIL?:string}).GOOGLE_ADMIN_EMAIL||'').toLowerCase()
 const googleEnabled=()=>!!googleClient()&&/^[^@]+@gs\.ncku\.edu\.tw$/.test(googleAdmin())
-const displayName="COALESCE(substr(g.email,1,instr(g.email,'@')-1),m.name)"
+const displayName="CASE WHEN g.sub IS NOT NULL AND m.name LIKE 'google:%' THEN substr(g.email,1,instr(g.email,'@')-1) ELSE m.name END"
 
 export async function derive(password:string,salt=random(),iterations=600000):Promise<string>{
  const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits'])
@@ -194,6 +194,12 @@ export async function POST(req:Request){
  await q('DELETE FROM sessions WHERE token=?',await hash(cookie(req,'club'))).run()
  return reply({},200,'')
  }
+ if(action==='profile'){
+  const nickname=val('name',24)
+  if(!nickname||/^google:/i.test(nickname)||/[\u0000-\u001f\u007f]/.test(nickname))return fail('請填寫有效的顯示名稱')
+  const result=await q('UPDATE members SET name=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM members WHERE name=? COLLATE NOCASE AND id<>?)',nickname,me.id,nickname,me.id).run()
+  return result.meta.changes?reply({}):fail('這個名稱已有人使用，請換一個')
+ }
  if(action==='review'){
  const score=b.score?Number(b.score)*2:null,body=val('body',3000),anonymous=b.anonymous==='on'||b.anonymous==='1'||(b.anonymous as unknown)===true?1:0
  if(score!==null&&(!Number.isInteger(score)||score<1||score>10))return fail('請選擇 0.5 至 5 星')
@@ -268,3 +274,4 @@ export async function POST(req:Request){
  if(result.meta.changes&&(action==='start'||action==='decide'))await notify(action==='start'?Number(result.meta.last_row_id):round)
  return result.meta.changes?reply({}):fail(action==='vote'?'投票已截止或你已經投過票':action==='add'||action==='edit'?'已有相同電影':'請確認票數、投票狀態或是否已投票')
 }
+

@@ -5,6 +5,7 @@ workers_dev = true
 [vars]
 FRONTEND_ORIGIN = "https://barry0708.github.io"
 FRONTEND_URL = "https://barry0708.github.io/csslab-cinema/"
+GOOGLE_CLIENT_ID = "194643460412-6r4kcfd23r4bi0fdlvv25b6ai290kmv0.apps.googleusercontent.com"
 [triggers]
 crons = ["* * * * *"]
 [[d1_databases]]

@@ -185,7 +185,7 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
  <button className="cover" aria-label={(canVote?chosen?'取消選取':'選取':'查看詳情')+'：'+f.title} aria-pressed={canVote?chosen:undefined} disabled={canVote&&busy} onClick={e=>{if(!canVote)return show('電影詳情',f);hop(e.currentTarget,!chosen);setDraft({round:round.id,ids:chosen?ids.filter(i=>i!==f.id):single?[f.id]:[...ids,f.id]})}}>
  <Film/>{f.poster?<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} loading="lazy" alt="" src={f.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')} onError={e=>{if(!e.currentTarget.dataset.retry){e.currentTarget.dataset.retry='1';e.currentTarget.src=f.poster}else e.currentTarget.hidden=true}}/>:null}
  <i aria-hidden="true">✓</i></button>
- <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&<Count n={people(f.id).length}/>}</button>
+ <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&(open||closed||pending)&&<Count n={people(f.id).length}/>}</button>
  {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div></>}
 {me&&!modal&&(!open||history)&&error&&<p role="alert">{error}</p>}
 </main>

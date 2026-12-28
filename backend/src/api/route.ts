@@ -41,18 +41,34 @@ const unpack=(v:string)=>Uint8Array.from(atob(v),c=>c.charCodeAt(0))
 async function hookKey(){
  return crypto.subtle.importKey('raw',unpack((env as unknown as {NOTIFICATION_KEY:string}).NOTIFICATION_KEY),'AES-GCM',false,['encrypt','decrypt'])
 }
+const discordSecret=()=>String((env as unknown as {DISCORD_WEBHOOK_URL?:string}).DISCORD_WEBHOOK_URL||'').trim()
 async function notify(id:number){
  try{
- const h=await q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()
- if(!h)return
- const bytes=unpack(h.payload)
- const url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12)))
+ let url=discordSecret()
+ if(!url){
+  const h=await q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()
+  if(!h)return
+  const bytes=unpack(h.payload)
+  url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12)))
+ }
+ if(!/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url))return
  const r=await q('SELECT r.*,p.title FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
  if(!r)return
  const label=r.parent?'平票對決':r.subset?'限定對決':'電影投票'
- const ending=r.status==='open'?'開始'+(r.deadline?' · 截止 <t:'+Math.floor(Date.parse(r.deadline)/1000)+':F>':''):r.status==='runoff'?'結束，最高票平手！已自動開啟平票對決，請大家再投一次（每人一票）。':r.status==='tie'?'結束，再度平票／對決平票，等待管理員裁決。':r.title?'結束 · 勝出《'+r.title+'》':'結束，無人投票'
- const content='🎬 CSSLAB電影會｜'+label+ending+(r.screening?'\n觀影日期 '+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）':'')+'\n'+env.FRONTEND_URL
- const resp=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},body:JSON.stringify({content,allowed_mentions:{parse:[]}})})
+ let description=''
+ if(r.status==='open'){
+  description='請大家前往電影會網站投票！'
+  if(r.deadline)description+='\n截止時間：<t:'+Math.floor(Date.parse(r.deadline)/1000)+':F>'
+  if(r.subset||r.parent){
+   const candidates=await q(`SELECT p.title FROM pool p JOIN rounds r ON r.id=? WHERE p.removed=0 AND p.watched IS NULL AND ${eligible} ORDER BY p.id`,id).all<{title:string}>()
+   description+='\n候選電影：'+candidates.results.map(x=>'《'+x.title+'》').join('、')
+  }
+ }else if(r.status==='runoff'||r.status==='tie'){
+  const leaders=await q('WITH totals AS (SELECT p.title,p.id,count(*) n FROM choices c JOIN pool p ON p.id=c.film WHERE c.round=? AND p.removed=0 AND p.watched IS NULL GROUP BY p.id) SELECT title FROM totals WHERE n=(SELECT max(n) FROM totals)',id).all<{title:string}>()
+  description='最高票平手：'+leaders.results.map(x=>'《'+x.title+'》').join('、')+'\n'+(r.status==='runoff'?'已自動開啟平票對決，請大家再投一次（每人一票）。':'本輪平票，等待管理員裁決。')
+ }else description=r.title?'勝出電影：《'+r.title+'》':'本輪無人投票。'
+ if(r.screening)description+='\n觀影日期：'+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）'
+ const resp=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},body:JSON.stringify({embeds:[{title:'🎬 CSSLAB電影會｜'+label+(r.status==='open'?'開始':'結束'),description:description.slice(0,4000),url:env.FRONTEND_URL,color:r.status==='open'?15105570:r.status==='runoff'||r.status==='tie'?15844367:5763719}],allowed_mentions:{parse:[]}})})
  if(!resp.ok)console.warn('Discord notification failed',resp.status)
  }catch{console.warn('Discord notification failed')}
 }
@@ -98,7 +114,7 @@ export async function GET(req:Request){
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
  q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
  q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
- return reply({me,googleOnly:googleEnabled(),linked:me.id===1&&!!await q('SELECT id FROM hooks WHERE id=?',1).first(),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
+ return reply({me,googleOnly:googleEnabled(),linked:me.id===1&&(!!discordSecret()||!!await q('SELECT id FROM hooks WHERE id=?',1).first()),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
 }
 export async function POST(req:Request){
  await initialize()

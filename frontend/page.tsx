@@ -2,6 +2,7 @@
 import {useState,useEffect,useRef} from 'react'
 import {calm,useFlip,TabLine,Count,Headline,sparks,hop,grow} from './motion'
 import {apiFetch} from './transport'
+import {needsChinese,toChinese,useChinese} from './translate'
 import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2} from 'lucide-react'
 type FilmData={watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null}
@@ -25,6 +26,15 @@ function Voters({id,count,extra}:{id:number,count:number,extra:boolean}){
  return()=>{live=false}
  },[id,expanded,count,extra])
  return <div className="voters"><button aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收合名單':'查看投票人'}（{count}）</button>{expanded&&<p>{message}</p>}</div>
+}
+function Synopsis({film}:{film:FilmData}){
+ const {text,translated,state}=useChinese(film.summary),original=film.original||(translated?film.summary:'')
+ return <><details><summary>{text}</summary><p>{text}</p></details>
+ {state!=='ready'&&<p className="translating" role="status">{state==='loading'?'正在翻譯成中文…':'暫時無法翻譯，先顯示原文。'}</p>}
+ {original&&original!==text&&<details className="original"><summary>查看英文原文</summary><p lang="en">{original}</p></details>}</>
+}
+function ResultSummary({text}:{text:string}){
+ return <span>{useChinese(text).text||'簡介待補'}</span>
 }
 let googleScript:Promise<void>|null=null
 function loadGoogle(){
@@ -135,7 +145,9 @@ async function choose(f:Partial<FilmData>){
  try{
  const p=new URLSearchParams({details:f.title||'',year:f.year||'',link:f.link||''})
  const info=await (await apiFetch('/api?'+p)).json() as Partial<FilmData>
- show('確認提名',{...f,original:f.original||info.original,director:info.director||f.director,year:f.year||info.year,poster:f.poster||info.poster,link:f.link||info.link,summary:f.summary&&/[一-鿿]/.test(f.summary)?f.summary:info.summary||f.summary,trailer:f.trailer||info.trailer})
+ let summary=f.summary&&/[一-鿿]/.test(f.summary)?f.summary:info.summary||f.summary,original=f.original||info.original
+ if(summary&&needsChinese(summary)){original||=summary;summary=await toChinese(summary).catch(()=>summary)}
+ show('確認提名',{...f,original,director:info.director||f.director,year:f.year||info.year,poster:f.poster||info.poster,link:f.link||info.link,summary,trailer:f.trailer||info.trailer})
  }catch{show('確認提名',f)}finally{B(false)}
 }
 const newPassword=<><input type="password" required name="password" autoComplete="new-password" placeholder="新密碼" aria-label="新密碼"/><input type="password" required name="confirm" autoComplete="new-password" placeholder="再次輸入新密碼" aria-label="確認新密碼"/></>
@@ -194,8 +206,7 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
 return <div className="info" key={f.id}>
 <div className="bar"><h3>{f.title} <span>{f.year}</span></h3> {history?<b>{avg?'★ '+avg+' / 5 · '+rated.length+' 人評分':'尚無評分'}</b>:<b>{closed&&winner?.id===f.id?'★ 勝出　':''}{v.length} 票</b>}</div>
 <p className="director">導演　{f.director||"待補"}</p><span>{history?'觀影時間　'+dateLabel(f.watched)+' '+(f.watchTime||''):f.name+' 提名'}</span>
-<details><summary>{f.summary}</summary><p>{f.summary}</p></details>
-{f.original&&f.original!==f.summary&&<details className="original"><summary>查看英文原文</summary><p lang="en">{f.original}</p></details>}
+<Synopsis film={f}/>
 {video(f.trailer)&&<iframe className="preview" title={f.title+' 預告'} src={'https://www.youtube-nocookie.com/embed/'+video(f.trailer)} allow="encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>}
 <div className="row"><a href={f.trailer||'https://www.youtube.com/results?search_query='+term+'+官方預告'} target="_blank" rel="noreferrer"><Play/>{f.trailer?'在 YouTube 開啟':'搜尋預告'}</a><a target="_blank" rel="noreferrer" href={f.link.includes('imdb.com/')?f.link:'https://www.imdb.com/find/?q='+term+'&s=tt'}>IMDb</a>{f.link.includes('apple.com/')&&<a target="_blank" rel="noreferrer" href={f.link}>Apple TV</a>}{admin&&<button onClick={()=>show('編輯電影',f)}>編輯</button>}</div>
 <div className="bar">{v.length?<Voters extra={extra} key={round.id+'-'+f.id} id={f.id} count={v.length}/>:!history&&<span>尚無人投票</span>}
@@ -232,7 +243,7 @@ return <div className="info" key={f.id}>
 <label>心得（會員可見）<textarea name="body" rows={6} maxLength={3000} defaultValue={own?.body} placeholder="看完這部電影，最讓你印象深刻的是什麼？"/></label>
 <label className="anonymous-choice"><input type="checkbox" name="anonymous" defaultChecked={!!own?.anonymous}/>匿名發表（其他會員無法看見你的帳號名稱）</label><button className="gold" disabled={busy}>儲存</button>{own&&<button type="button" onClick={()=>{if(confirm('刪除自己的評分與心得？'))act('erase',{id:film.id})}}>刪除我的評論</button>}</form>}
 {modal==='查找電影資料'&&<p>正在查找《{film.title}》的簡介與預告…</p>}
-{modal==='提名電影'&&<><form className="row" onSubmit={e=>{e.preventDefault();Retry(v=>v+1)}}><input autoFocus aria-label="搜尋電影" value={query} placeholder="輸入中文片名" maxLength={100} onChange={e=>Q(e.target.value)}/><button disabled={!query.trim()}><Search/>搜尋</button></form>{finding&&<p>正在搜尋…</p>}{list.map((f,i)=><button className="result" key={i} onClick={()=>choose(f)}>{f.poster&&<img src={f.poster} alt=""/>}<div>{f.title}　{f.year}<span>{f.summary||"簡介待補"}</span></div></button>)}{/[一-鿿]/.test(query)&&<button onClick={()=>choose({title:query.trim()})}>直接提名《{query.trim()}》</button>}</>}
+{modal==='提名電影'&&<><form className="row" onSubmit={e=>{e.preventDefault();Retry(v=>v+1)}}><input autoFocus aria-label="搜尋電影" value={query} placeholder="輸入中文片名" maxLength={100} onChange={e=>Q(e.target.value)}/><button disabled={!query.trim()}><Search/>搜尋</button></form>{finding&&<p>正在搜尋…</p>}{list.map((f,i)=><button className="result" key={i} onClick={()=>choose(f)}>{f.poster&&<img src={f.poster} alt=""/>}<div>{f.title}　{f.year}<ResultSummary text={f.summary}/></div></button>)}{/[一-鿿]/.test(query)&&<button onClick={()=>choose({title:query.trim()})}>直接提名《{query.trim()}》</button>}</>}
 {(modal==='確認提名'||modal==='編輯電影')&&<form onSubmit={e=>{e.preventDefault();act(film.id?'edit':'add',{...film,...Object.fromEntries(new FormData(e.currentTarget))})}}>
 <label>片名<input required name="title" maxLength={100} defaultValue={film.title}/></label><label>導演<input name="director" maxLength={200} placeholder="可手動補上導演" defaultValue={film.director}/></label><label>年份<input name="year" pattern="[0-9]{4}" defaultValue={film.year}/></label><label>簡介<textarea rows={5} name="summary" maxLength={4000} defaultValue={film.summary}/></label><a href={film.trailer||'https://www.youtube.com/results?search_query='+encodeURIComponent((film.title||'')+' '+(film.year||'')+' 官方預告')} target="_blank" rel="noreferrer"><Play/>{film.trailer?'預覽找到的預告':'在 YouTube 搜尋預告'}</a><label>預告網址（選填，留空提供 YouTube 搜尋）<input name="trailer" type="url" defaultValue={film.trailer}/></label>
 <button className="gold" disabled={busy}>儲存</button></form>}

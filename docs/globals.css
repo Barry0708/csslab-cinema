@@ -62,3 +62,30 @@ html,body{overflow-x:clip}html:has(.shade){overflow:hidden}body:has(.shade){over
 
 
 .discord-channel{padding:12px 0;border-bottom:1px solid #ffffff18}.discord-channel strong{display:block;margin-bottom:8px;overflow-wrap:anywhere}.discord-channel .row{display:flex;gap:8px;flex-wrap:wrap}.discord-channel+form{margin-top:16px}
+.name-link{display:inline;background:none;border:0;padding:0 4px;min-height:0;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.dialog button.name-link{margin:0}
+.who{display:flex;align-items:center;gap:14px;min-width:0;text-align:left}.club-note{color:#ead9cd;opacity:.8;margin:18px 0}
+.club{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px;margin-top:18px}
+.member-card{display:flex;flex-direction:column;align-items:stretch;gap:16px;padding:18px;background:linear-gradient(160deg,#241710,#120c09);border:1px solid #482b1b;border-radius:16px;box-shadow:0 5px 15px #0005;animation:rise .35s calc(var(--i)*35ms) cubic-bezier(.2,.8,.2,1) backwards}
+.member-card:hover{border-color:#ffab62}
+.member-card .who>span:last-child{display:grid;min-width:0}.member-card strong{display:flex;align-items:center;gap:8px;font-size:18px;letter-spacing:0}.member-card .sub{color:#ead9cd;font-size:14px;font-weight:500}.member-card em{font-size:12px;padding:0 8px;font-style:normal}
+.peek{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;min-height:80px;align-items:center}.peek>.sub{grid-column:1/-1;text-align:center;opacity:.6}
+.peek .cover{border-radius:7px;outline:0}.peek .cover svg,.shelf .cover svg{width:26px;height:26px}
+.profile .who{margin-bottom:18px}.profile .who .sub{color:#ead9cd;font-size:14px}
+.dialog .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px}
+.dialog .stats button{flex-direction:column;gap:0;margin:0;padding:10px 4px;background:#1d130e;border-color:#482b1b;color:#ead9cd}
+.stats b{font-size:26px;line-height:1.2}.stats span{font-size:13px}
+.dialog .stats button[aria-selected=true]{background:#ffab62;border-color:#ffab62;color:#190a04}
+.dialog .stats button[aria-selected=true] :is(b,span),.dialog .stats button[aria-selected=true]:hover{color:#190a04;filter:none}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:14px 12px;align-items:start}
+.dialog .shelf button{display:block;margin:0;padding:0;background:none;border:0;text-align:left;min-width:0}
+.shelf .art{display:block;position:relative}.shelf .cover{display:grid}.shelf .art b{position:absolute;left:6px;bottom:6px;background:#ffab62;color:#190a04;border-radius:20px;padding:1px 9px;font-size:13px}
+.shelf button>strong{display:block;margin-top:7px;font-size:14px;letter-spacing:0;line-height:1.4}
+.vote-log{border-top:1px solid #43342b;padding:14px 0}.vote-log p{display:flex;align-items:center;gap:10px;margin:0 0 10px}.vote-log p strong{letter-spacing:0}.vote-log time{margin-left:auto;font-size:14px;color:#ffbc83}.vote-log em{font-size:12px;font-style:normal}
+.dialog button.back{margin:0 0 14px;font-size:14px;padding:7px 12px}
+@media(max-width:650px){.club{grid-template-columns:1fr}.shelf{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:400px){.tabs{gap:8px}}
+.dialog.member{height:min(680px,calc(100vh - 30px));height:min(680px,calc(100svh - 30px));display:flex;flex-direction:column}
+.member>.bar,.profile>.who,.profile>.stats{flex:none}.profile{flex:1;min-height:0;display:flex;flex-direction:column}
+.panel{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;padding:2px 2px 6px;animation:appear .18s ease}
+.dialog .stats button:active{transform:none}

@@ -42,25 +42,34 @@ async function hookKey(){
  return crypto.subtle.importKey('raw',unpack((env as unknown as {NOTIFICATION_KEY:string}).NOTIFICATION_KEY),'AES-GCM',false,['encrypt','decrypt'])
 }
 const discordSecret=()=>String((env as unknown as {DISCORD_WEBHOOK_URL?:string}).DISCORD_WEBHOOK_URL||'').trim()
-async function discordURL(){
- let url=discordSecret()
- if(!url){
-  const h=await q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()
-  if(!h)return ''
-  const bytes=unpack(h.payload)
-  url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12)))
- }
- return /^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url)?url:''
+type DiscordResult={ok:boolean,status:number,code?:number,error?:string}
+const validDiscordURL=(url:string)=>/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url)
+async function discordURL():Promise<{url:string,source:string}>{
+ const configured=discordSecret()
+ if(configured)return {url:configured,source:'Cloudflare Runtime Secret'}
+ const h=await q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()
+ if(!h)return {url:'',source:'未設定'}
+ const bytes=unpack(h.payload)
+ const url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12))).trim()
+ return {url,source:'網站儲存設定'}
 }
-async function sendDiscord(embed:{title:string,description:string,url?:string,color:number}){
+async function sendDiscord(embed:{title:string,description:string,url?:string,color:number}):Promise<DiscordResult>{
+ let config:{url:string,source:string}
+ try{config=await discordURL()}
+ catch{return {ok:false,status:0,error:'網站儲存的 Webhook 無法讀取或解密。請確認 Cloudflare Runtime Secret 或重新儲存網站通知設定。'}}
+ if(!validDiscordURL(config.url))return {ok:false,status:0,error:'Webhook 尚未設定或格式錯誤（來源：'+config.source+'）'}
+ const controller=new AbortController()
+ const timeout=setTimeout(()=>controller.abort(),15000)
  try{
-  const url=await discordURL()
-  if(!url)return {ok:false,status:0,error:'Webhook 尚未設定或格式錯誤'}
-  const resp=await fetch(url+'?wait=true',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify({embeds:[embed],allowed_mentions:{parse:[]}})})
+  const resp=await fetch(config.url+'?wait=true',{method:'POST',redirect:'manual',signal:controller.signal,headers:{'Content-Type':'application/json','User-Agent':'DiscordBot (https://barry0708.github.io/csslab-cinema/, 1.0)'},body:JSON.stringify({embeds:[embed],allowed_mentions:{parse:[]}})})
   if(resp.ok)return {ok:true,status:resp.status}
   const result=await resp.json().catch(()=>({})) as {code?:number}
-  return {ok:false,status:resp.status,code:result.code||0,error:'Discord 拒絕通知'}
- }catch{return {ok:false,status:0,error:'Discord 連線或 Webhook 解密失敗'}}
+  return {ok:false,status:resp.status,code:result.code||0,error:'Discord 拒絕通知（來源：'+config.source+'）'}
+ }catch(e){
+  const name=e instanceof Error?e.name:'Error'
+  const kind=controller.signal.aborted?'連線逾時':name==='TypeError'?'網路請求失敗':name==='AbortError'?'請求中止':'Worker 連線例外'
+  return {ok:false,status:0,error:'Discord '+kind+'（來源：'+config.source+'）'}
+ }finally{clearTimeout(timeout)}
 }
 async function testDiscord(){
  const result=await sendDiscord({title:'🎬 CSSLAB電影會｜通知連線測試',description:'這是正式網站的 Discord 通知測試，不代表投票開始。',url:env.FRONTEND_URL,color:5763719})

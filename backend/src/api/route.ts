@@ -130,7 +130,7 @@ export async function POST(req:Request){
   }
   if(!user||!user.active||user.email!==email||(user.id===1&&email!==googleAdmin()))return fail('帳號已停用或綁定不符，請聯絡管理員')
   const raw=random()
-  await env.DB!.batch([q('DELETE FROM sessions WHERE expires<?',now()),q('INSERT INTO sessions VALUES(?,?,?,?)',await hash(raw),String(user.id),'google',new Date(time+86400000).toISOString())])
+  await env.DB!.batch([q('DELETE FROM sessions WHERE expires<?',now()),q('INSERT INTO sessions VALUES(?,?,?,?)',await hash(raw),String(user.id),'google',new Date(time+30*86400000).toISOString())])
   return reply({},200,raw)
  }
  if(googleEnabled()&&['login','join','change'].includes(action))return fail('請使用成大 Google 帳號登入')
@@ -156,7 +156,7 @@ export async function POST(req:Request){
  q('UPDATE members SET secret=? WHERE id=? AND secret=?',key,record.id,record.secret),
  q('DELETE FROM sessions WHERE uid=? AND EXISTS(SELECT 1 FROM members WHERE secret=?)',uid,key),
  q('DELETE FROM passes WHERE member=?',record.id),
- q('INSERT INTO sessions SELECT ?,CAST(id AS TEXT),name,? FROM members WHERE secret=?',await hash(raw),new Date(time+86400000).toISOString(),key)])
+ q('INSERT INTO sessions SELECT ?,CAST(id AS TEXT),name,? FROM members WHERE secret=?',await hash(raw),new Date(time+30*86400000).toISOString(),key)])
  return changed.meta.changes?reply({},200,raw):fail('帳號已更新，請重新登入')
  }
  if(action==='login'||action==='join'){
@@ -175,7 +175,7 @@ export async function POST(req:Request){
  }
  if(!user)return fail('登入失敗，請再試一次')
  const raw=random()
- await env.DB!.batch([q('DELETE FROM sessions WHERE expires<?',now()),q('INSERT INTO sessions VALUES(?,?,?,?)',await hash(raw),String(user.id),user.name,new Date(time+86400000).toISOString())])
+ await env.DB!.batch([q('DELETE FROM sessions WHERE expires<?',now()),q('INSERT INTO sessions VALUES(?,?,?,?)',await hash(raw),String(user.id),user.name,new Date(time+30*86400000).toISOString())])
  return reply({},200,raw)
  }
  const me=await member(req)

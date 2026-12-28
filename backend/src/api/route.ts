@@ -1,5 +1,6 @@
 import {searchMovies,lookup,chinese} from '../movies'
 import {env} from 'cloudflare:workers'
+import {verifyGoogle} from '../google'
 import {hash,random,cookie} from '../session'
 export const dynamic='force-dynamic'
 const reply=(data:unknown,status=200,raw?:string)=>Response.json(data,{status,headers:{'Cache-Control':'private,no-store',...(raw===undefined?{}:{'X-Club-Session':raw})}})
@@ -7,6 +8,11 @@ const fail=(error:string)=>reply({error},400)
 const q=(sql:string,...args:unknown[])=>env.DB!.prepare(sql).bind(...args)
 const now=()=>new Date().toISOString()
 const enc=new TextEncoder()
+const googleClient=()=>String((env as unknown as {GOOGLE_CLIENT_ID?:string}).GOOGLE_CLIENT_ID||'')
+const googleAdmin=()=>String((env as unknown as {GOOGLE_ADMIN_EMAIL?:string}).GOOGLE_ADMIN_EMAIL||'').toLowerCase()
+const googleEnabled=()=>!!googleClient()&&/^[^@]+@gs\.ncku\.edu\.tw$/.test(googleAdmin())
+const displayName="COALESCE(substr(g.email,1,instr(g.email,'@')-1),m.name)"
+
 export async function derive(password:string,salt=random(),iterations=600000):Promise<string>{
  const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits'])
  let bits
@@ -25,7 +31,7 @@ async function verify(password:string,stored:string){
 async function member(req:Request){
  const key=cookie(req,'club')
  if(!key)return null
- return q('SELECT m.id,m.name,(length(m.secret)=43) AS legacy FROM sessions s JOIN members m ON m.id=s.uid WHERE s.token=? AND s.expires>? AND m.active=1',await hash(key),now()).first<{id:number,name:string}>()
+ return q('SELECT m.id,'+displayName+' AS name FROM sessions s JOIN members m ON m.id=s.uid LEFT JOIN google_accounts g ON g.member=m.id WHERE s.token=? AND s.expires>? AND m.active=1'+(googleEnabled()?" AND g.sub IS NOT NULL AND s.name='google'":''),await hash(key),now()).first<{id:number,name:string}>()
 }
 export async function initialize(){ /* D1 migrations and private seed run at deployment. */ }
 const clock="strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -43,7 +49,9 @@ async function notify(id:number){
  const url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12)))
  const r=await q('SELECT r.*,p.title FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
  if(!r)return
- const content='🎬 CSSLAB電影會｜'+(r.parent||r.subset?'限定對決':'電影投票')+(r.status==='open'?'開始'+(r.deadline?' · 截止 <t:'+Math.floor(Date.parse(r.deadline)/1000)+':F>':''):r.status==='runoff'?'結束，最高票平手。限定對決開始，每人一票！':r.status==='tie'?'結束，平票待管理員決定':r.title?'結果公布 · 《'+r.title+'》':'結束，無人投票')+(r.screening?'\n觀影日期 '+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）':'')+'\n'+env.FRONTEND_URL
+ const label=r.parent?'平票對決':r.subset?'限定對決':'電影投票'
+ const ending=r.status==='open'?'開始'+(r.deadline?' · 截止 <t:'+Math.floor(Date.parse(r.deadline)/1000)+':F>':''):r.status==='runoff'?'結束，最高票平手！已自動開啟平票對決，請大家再投一次（每人一票）。':r.status==='tie'?'結束，再度平票／對決平票，等待管理員裁決。':r.title?'結束 · 勝出《'+r.title+'》':'結束，無人投票'
+ const content='🎬 CSSLAB電影會｜'+label+ending+(r.screening?'\n觀影日期 '+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）':'')+'\n'+env.FRONTEND_URL
  const resp=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},body:JSON.stringify({content,allowed_mentions:{parse:[]}})})
  if(!resp.ok)console.warn('Discord notification failed',resp.status)
  }catch{console.warn('Discord notification failed')}
@@ -64,8 +72,15 @@ export async function settle(manual=0,extra=false){
 export async function GET(req:Request){
  await initialize()
  const me=await member(req)
- if(!me)return reply({me:null})
  const params=new URL(req.url).searchParams
+ if(!me){
+  if(googleEnabled()&&params.has('google')){
+   const nonce=random()
+   await env.DB!.batch([q("DELETE FROM passes WHERE expires<=?",Date.now()),q("INSERT INTO passes(token,member,expires) VALUES(?,NULL,?)",'google:'+await hash(nonce),Date.now()+600000)])
+   return reply({me:null,google:{clientId:googleClient(),nonce}})
+  }
+  return reply({me:null,googleOnly:googleEnabled()})
+ }
  const term=params.get('search')?.trim().slice(0,100)
  if(term)return reply({list:await searchMovies(term)})
  const name=params.get('details')?.trim().slice(0,100)
@@ -74,15 +89,16 @@ export async function GET(req:Request){
  const channel=extra?'IS NOT NULL':'IS NULL'
  await Promise.all([settle(0,false),settle(0,true)])
  if(params.has('voters')){
- const rows=await q("SELECT m.name FROM choices b JOIN members m ON m.id=b.member JOIN rounds r ON b.round=r.id WHERE b.film=? AND ((r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film)) ORDER BY b.rowid",Number(params.get('voters'))||0).all<{name:string}>()
+ const rows=await q("SELECT "+displayName+" AS name FROM choices b JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id JOIN rounds r ON b.round=r.id WHERE b.film=? AND ((r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film)) ORDER BY b.rowid",Number(params.get('voters'))||0).all<{name:string}>()
  return reply({names:rows.results.map(x=>x.name)})
  }
  const [films,round,votes,users,reviews]=await env.DB!.batch([
- q(`SELECT p.*,m.name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
+ q(`SELECT p.*,${displayName} AS name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
- q('SELECT id,name,active FROM members WHERE ?=1',me.id),q('SELECT r.*,m.name FROM reviews r JOIN members m ON m.id=r.member ORDER BY updated DESC')])
- return reply({me,linked:me.id===1&&!!await q('SELECT id FROM hooks WHERE id=?',1).first(),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
+ q('SELECT m.id,'+displayName+' AS name,m.active FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
+ q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
+ return reply({me,googleOnly:googleEnabled(),linked:me.id===1&&!!await q('SELECT id FROM hooks WHERE id=?',1).first(),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
 }
 export async function POST(req:Request){
  await initialize()
@@ -91,6 +107,33 @@ export async function POST(req:Request){
  const val=(key:string,len=100)=>typeof b[key]==='string'?b[key].trim().slice(0,len):''
  const extra=Number(b.extra)===1
  const action=b.action,name=val('name',24),time=Date.now(),id=Number(b.id)||0,round=Number(b.round)||0
+ if(action==='google'){
+  if(!googleEnabled())return fail('Google 登入尚未設定')
+  const bucket='limit:'+await hash((req.headers.get('cf-connecting-ip')||'unknown')+':'+Math.floor(time/300000))
+  const limit=await q('INSERT INTO passes(token,member,expires) VALUES(?,-1,?) ON CONFLICT(token) DO UPDATE SET member=member-1 RETURNING member',bucket,time+300000).first<{member:number}>()
+  if(limit&&limit.member< -25)return fail('嘗試次數過多，請五分鐘後再試')
+  let identity
+  try{identity=await verifyGoogle(String(b.credential||''),googleClient())}catch{return fail('僅限已驗證的 @gs.ncku.edu.tw Google 帳號登入，請重試')}
+  const used=await q('DELETE FROM passes WHERE token=? AND member IS NULL AND expires>?','google:'+await hash(identity.nonce),time).run()
+  if(!used.meta.changes)return fail('登入驗證已到期，請重新整理')
+  const {sub,email}=identity
+  let user=await q('SELECT m.id,m.active,g.email FROM google_accounts g JOIN members m ON m.id=g.member WHERE g.sub=?',sub).first<{id:number,active:number,email:string}>()
+  if(!user){
+   if(email===googleAdmin()){
+    await q('INSERT OR IGNORE INTO google_accounts(sub,email,member) SELECT ?,?,id FROM members WHERE id=1 AND active=1',sub,email).run()
+   }else{
+    const internal='google:'+sub
+    // Never claim an existing account by name; the verified subject is the identity.
+    await env.DB!.batch([q('INSERT OR IGNORE INTO members(name,secret) VALUES(?,?)',internal,random()),q('INSERT OR IGNORE INTO google_accounts(sub,email,member) SELECT ?,?,id FROM members WHERE name=? AND id<>1',sub,email,internal)])
+   }
+   user=await q('SELECT m.id,m.active,g.email FROM google_accounts g JOIN members m ON m.id=g.member WHERE g.sub=?',sub).first<{id:number,active:number,email:string}>()
+  }
+  if(!user||!user.active||user.email!==email||(user.id===1&&email!==googleAdmin()))return fail('帳號已停用或綁定不符，請聯絡管理員')
+  const raw=random()
+  await env.DB!.batch([q('DELETE FROM sessions WHERE expires<?',now()),q('INSERT INTO sessions VALUES(?,?,?,?)',await hash(raw),String(user.id),'google',new Date(time+86400000).toISOString())])
+  return reply({},200,raw)
+ }
+ if(googleEnabled()&&['login','join','change'].includes(action))return fail('請使用成大 Google 帳號登入')
  const password=typeof b.password==='string'?b.password:''
  if(['join','change'].includes(action)){
  if(password.length>1024)return fail('密碼過長')
@@ -152,10 +195,10 @@ export async function POST(req:Request){
  return reply({},200,'')
  }
  if(action==='review'){
- const score=b.score?Number(b.score)*2:null,body=val('body',3000)
+ const score=b.score?Number(b.score)*2:null,body=val('body',3000),anonymous=b.anonymous==='on'||b.anonymous==='1'||(b.anonymous as unknown)===true?1:0
  if(score!==null&&(!Number.isInteger(score)||score<1||score>10))return fail('請選擇 0.5 至 5 星')
  if(!body&&!score)return fail('請給分或寫下心得')
- const result=await q('INSERT INTO reviews(film,member,score,body,updated) SELECT id,?,?,?,? FROM pool WHERE id=? AND watched IS NOT NULL AND removed=0 ON CONFLICT(film,member) DO UPDATE SET score=excluded.score,body=excluded.body,updated=excluded.updated',me.id,score,body,now(),id).run()
+ const result=await q('INSERT INTO reviews(film,member,score,body,updated,anonymous) SELECT id,?,?,?,?,? FROM pool WHERE id=? AND watched IS NOT NULL AND removed=0 ON CONFLICT(film,member) DO UPDATE SET score=excluded.score,body=excluded.body,updated=excluded.updated,anonymous=excluded.anonymous',me.id,score,body,now(),anonymous,id).run()
  return result.meta.changes?reply({}):fail('只能評論已看電影')
  }
  if(action==='erase'){

@@ -97,7 +97,8 @@ const seen=useRef<(Data|undefined)[]>([]),[way,Way]=useState(0)
 async function act(action:string,extra:object={}){
  B(true);E('')
  try{const res=await apiFetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,extra:Number(isSpecial),round:round.id,...extra})})
- const d=await res.json() as {error:string,token:string,secret:string}
+ const d=await res.json() as {error:string,token:string,secret:string,status?:number,code?:number}
+ if(action==='discordTest'){if(res.ok)window.alert('Discord 測試通知已成功送出。');else E(d.error+(d.status?'（HTTP '+d.status+(d.code?'，Discord '+d.code:'')+'）':''));return}
  if(!res.ok){E(d.error);R(n=>n+1);return}
  if(action==='logout')setDraft(null)
  if(action==='logout'){seen.current=[];M('');D(blank);H(false);L('login')}
@@ -210,7 +211,7 @@ return <div className="info" key={f.id}>
 {modal==='設定密碼'&&!data.googleOnly&&<form className="passwordForm" onSubmit={e=>{e.preventDefault();act('change',Object.fromEntries(new FormData(e.currentTarget)))}}><p>儲存後，其他裝置會登出。</p>{!me?.legacy&&<input required name="old" type="password" autoComplete="current-password" placeholder="目前密碼" aria-label="目前密碼"/>}{newPassword}<button disabled={busy} className="gold">儲存密碼</button></form>}
 {modal==='管理投票'&&<>
 <details><summary>Discord 通知 · {data.linked?'已設定':'未設定'}</summary>
-<form onSubmit={e=>{e.preventDefault();act('discord',Object.fromEntries(new FormData(e.currentTarget)))}}><input required name="hook" autoComplete="off" type="password" placeholder="Discord 頻道 Webhook 網址"/><button disabled={busy}>儲存通知設定</button></form>{data.linked&&<button onClick={()=>act('discord',{hook:''})}>停用通知</button>}</details>
+<form onSubmit={e=>{e.preventDefault();act('discord',Object.fromEntries(new FormData(e.currentTarget)))}}><input required name="hook" autoComplete="off" type="password" placeholder="Discord 頻道 Webhook 網址"/><button disabled={busy}>儲存通知設定</button></form>{data.linked&&<><button disabled={busy} onClick={()=>act('discordTest')}>測試 Discord 通知</button><button onClick={()=>act('discord',{hook:''})}>停用通知</button></>}</details>
 {pending&&<><h3>平票裁決 · 請選出勝片</h3>{top.map(f=><button key={f.id} disabled={busy} onClick={()=>{if(confirm('確定由《'+f.title+'》勝出？'))act('decide',{id:f.id})}}>{f.title} · {people(f.id).length} 票</button>)}</>}
 {closed&&<form onSubmit={e=>{e.preventDefault();act('schedule',Object.fromEntries(new FormData(e.currentTarget)))}}><label>放映日期<input type="date" required name="screening" defaultValue={round.screening||''}/></label><label>放映時間（台灣時間）<input type="time" name="watchTime" defaultValue={round.showtime||''}/></label><button>更新放映時間</button></form>}
 {!closed&&!pending&&<form key={String(round.id)+round.deadline} className="deadline" onSubmit={e=>{

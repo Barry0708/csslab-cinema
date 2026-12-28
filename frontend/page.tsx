@@ -3,7 +3,7 @@ import {useState,useEffect,useRef} from 'react'
 import {apiFetch} from './transport'
 import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2} from 'lucide-react'
 type FilmData={watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
-type User={id:number,name:string,active:number,legacy?:number}
+ type User={id:number,name:string,active:number,legacy?:number,account?:string|null}
 type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number}
 type Data={googleOnly?:boolean,linked?:boolean,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,name:string,member:number}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
@@ -46,7 +46,7 @@ function GoogleLogin({onCredential}:{onCredential:(credential:string)=>void}){
   if(!active||!mount.current)return
   const g=(window as any).google.accounts.id
   g.initialize({client_id:d.google.clientId,nonce:d.google.nonce,hd:'gs.ncku.edu.tw',auto_select:false,callback:(r:any)=>{if(active&&r.credential)handler.current(r.credential)}})
-   g.renderButton(mount.current,{theme:'filled_black',size:'large',type:'standard',text:'signin_with',shape:'rectangular',width:270,locale:'zh_TW'})
+   g.renderButton(mount.current,{theme:'filled_black',size:'large',type:'standard',text:'signin_with',shape:'rectangular',width:300,locale:'zh_TW'})
  }catch(e){if(active)Msg('無法載入 Google 登入，請重新整理。')}})()
  return()=>{active=false}
  },[])
@@ -141,7 +141,7 @@ function tab(special:boolean,archive=false){
 }
 return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div className="tabs"><button className={!history&&!extra?'active':''} onClick={()=>tab(false)}><Ticket/>電影投票</button><button className={extra?'active':''} onClick={()=>tab(true)}>限定對決</button><button className={history?'active':''} onClick={()=>tab(false,true)}><Popcorn/>已看片單</button></div>
 <button className="user" onClick={()=>me?show('我的帳號'):document.querySelector('.login')?.scrollIntoView({behavior:'smooth',block:'center'})}><UserRound/>{me?.name||'登入'}</button></nav></header>
-<main className={!history&&(extra||tie||pending)?'duel-page':''}><section className={!history&&(extra||tie||pending)?'duel-hero':''}>{!history&&(extra||tie||pending)&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':((i*47+13)%100)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro"><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
+ <main className={!history&&(extra||tie||pending)?'duel-page':''}><section className={!history&&(extra||tie||pending)?'duel-hero':''}>{!history&&(extra||tie||pending)&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':(i%2?90+(i*7)%10:(i*7)%10)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro"><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
 <h1>{history?'放映回顧':closed?'票選結果':pending?'平票待裁決':tie?'平票對決':extra?'限定對決':'這週看什麼？'}</h1>
 {!history&&(open||closed)&&round.screening&&<p className="screenDate">預定觀影　{when}（台灣時間）</p>}
 {!history&&(open||closed)&&<p>{closed?'《'+winner?.title+'》 · '+people(round.winner).length+' 票':(single?'每人限選一部':'可選多部')+'，按「送出投票」才計票。'}</p>}
@@ -192,7 +192,7 @@ return <div className="info" key={f.id}>
 {(modal==='加入已看片單'||modal==='修改觀影時間')&&<form onSubmit={e=>{e.preventDefault();act(film.watched?'redate':'watch',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>
 <h3>{film.title}</h3><label>實際觀影日期<input required name="screening" type="date" defaultValue={film.watched?taipei(film.watched).slice(0,10):round.screening||taipei(new Date().toISOString()).slice(0,10)}/></label>
 <label>開始時間（台灣時間，選填）<input type="time" name="watchTime" defaultValue={film.watchTime||(!film.watched&&round.showtime)||''}/></label><button disabled={busy} className="gold">{film.watched?'儲存':'確認加入已看片單'}</button></form>}
- {modal==='我的帳號'&&<><p>{me?.name} · {admin?'最高管理員':'會員'}</p><form className="profileForm" onSubmit={e=>{e.preventDefault();act('profile',Object.fromEntries(new FormData(e.currentTarget)))}}><label>顯示名稱<input required name="name" maxLength={24} defaultValue={me?.name} autoComplete="nickname"/></label><button className="gold" disabled={busy}>儲存名稱</button></form>{!data.googleOnly&&<button onClick={()=>show('設定密碼')}>{me?.legacy?'設定密碼':'修改密碼'}</button>}{admin&&<><h3>會員管理</h3>{users.filter(u=>u.id!==1).map(u=><div className="bar" key={u.id}>{u.name}<button onClick={()=>act('toggle',{id:u.id})}>{u.active?'停用':'啟用'}</button></div>)}</>}<button onClick={()=>act('logout')}>登出</button></>}
+ {modal==='我的帳號'&&<><p>{me?.name} · {admin?'最高管理員':'會員'}</p>{me?.account&&<p className="account-id">Google 帳號　{me.account}</p>}<form className="profileForm" onSubmit={e=>{e.preventDefault();act('profile',Object.fromEntries(new FormData(e.currentTarget)))}}><label>顯示名稱<input required name="name" maxLength={24} defaultValue={me?.name} autoComplete="nickname"/></label><button className="gold" disabled={busy}>儲存名稱</button></form>{!data.googleOnly&&<button onClick={()=>show('設定密碼')}>{me?.legacy?'設定密碼':'修改密碼'}</button>}{admin&&<><h3>會員管理</h3>{users.filter(u=>u.id!==1).map(u=><div className="bar member-row" key={u.id}><div><strong>{u.name}</strong>{u.account&&<small>{u.account}</small>}</div><button onClick={()=>act('toggle',{id:u.id})}>{u.active?'停用':'啟用'}</button></div>)}</>}<button onClick={()=>act('logout')}>登出</button></>}
 {modal==='設定密碼'&&!data.googleOnly&&<form className="passwordForm" onSubmit={e=>{e.preventDefault();act('change',Object.fromEntries(new FormData(e.currentTarget)))}}><p>儲存後，其他裝置會登出。</p>{!me?.legacy&&<input required name="old" type="password" autoComplete="current-password" placeholder="目前密碼" aria-label="目前密碼"/>}{newPassword}<button disabled={busy} className="gold">儲存密碼</button></form>}
 {modal==='管理投票'&&<>
 <details><summary>Discord 通知 · {data.linked?'已設定':'未設定'}</summary>

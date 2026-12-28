@@ -31,7 +31,7 @@ async function verify(password:string,stored:string){
 async function member(req:Request){
  const key=cookie(req,'club')
  if(!key)return null
- return q('SELECT m.id,'+displayName+' AS name FROM sessions s JOIN members m ON m.id=s.uid LEFT JOIN google_accounts g ON g.member=m.id WHERE s.token=? AND s.expires>? AND m.active=1'+(googleEnabled()?" AND g.sub IS NOT NULL AND s.name='google'":''),await hash(key),now()).first<{id:number,name:string}>()
+ return q('SELECT m.id,'+displayName+' AS name,g.email AS account FROM sessions s JOIN members m ON m.id=s.uid LEFT JOIN google_accounts g ON g.member=m.id WHERE s.token=? AND s.expires>? AND m.active=1'+(googleEnabled()?" AND g.sub IS NOT NULL AND s.name='google'":''),await hash(key),now()).first<{id:number,name:string,account:string|null}>()
 }
 export async function initialize(){ /* D1 migrations and private seed run at deployment. */ }
 const clock="strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -96,7 +96,7 @@ export async function GET(req:Request){
  q(`SELECT p.*,${displayName} AS name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
- q('SELECT m.id,'+displayName+' AS name,m.active FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
+ q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
  q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
  return reply({me,googleOnly:googleEnabled(),linked:me.id===1&&!!await q('SELECT id FROM hooks WHERE id=?',1).first(),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
 }

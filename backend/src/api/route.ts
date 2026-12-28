@@ -88,7 +88,27 @@ async function verifyDiscordURL(url:string):Promise<string>{
  }catch{return 'Discord 連線失敗，尚未更改通知設定。'}
  finally{clearTimeout(timeout)}
 }
-async function sendDiscord(channel:DiscordChannel,embed:{title:string,description:string,url?:string,color:number}):Promise<DiscordResult>{
+type DiscordEmbed={title:string,description:string,url?:string,color:number,image?:{url:string},fields?:{name:string,value:string,inline?:boolean}[]}
+function winnerPoster(value:string|null|undefined){
+ if(!value)return ''
+ try{
+  const url=new URL(value)
+  if(url.protocol!=='https:'||url.username||url.password||!(/^[\w.-]+\.mzstatic\.com$/.test(url.hostname)||['images.metahub.space','image.tmdb.org','m.media-amazon.com'].includes(url.hostname)))return ''
+  return url.href.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')
+ }catch{return ''}
+}
+function winnerTrailer(value:string|null|undefined,title:string,year:string|null|undefined){
+ try{
+  const url=new URL(value||'')
+  if(url.protocol==='https:'&&!url.username&&!url.password){
+   const host=url.hostname
+   const video=host==='youtu.be'?url.pathname.split('/')[1]:['youtube.com','www.youtube.com','m.youtube.com'].includes(host)?url.searchParams.get('v')||url.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})(?:\/|$)/)?.[1]:''
+   if(video&&/^[\w-]{11}$/.test(video))return '[▶ 觀看電影預告](https://www.youtube.com/watch?v='+video+')'
+  }
+ }catch{}
+ return '[搜尋電影預告](https://www.youtube.com/results?search_query='+encodeURIComponent(title+' '+(year||'')+' 官方預告')+')'
+}
+async function sendDiscord(channel:DiscordChannel,embed:DiscordEmbed):Promise<DiscordResult>{
  const config={url:channel.url,source:channel.name}
  if(!validDiscordURL(config.url))return {ok:false,status:0,error:'Webhook 格式錯誤'}
  const controller=new AbortController()
@@ -114,7 +134,7 @@ async function testDiscord(channelId:string){
 }
 async function notify(id:number){
  try{
- const r=await q('SELECT r.*,p.title FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
+ const r=await q('SELECT r.*,p.title,p.year,p.poster,p.summary,p.trailer FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string|null,year:string|null,poster:string|null,summary:string|null,trailer:string|null,winner:number|null,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
  if(!r||r.status==='tie')return
  const label=r.parent?'平票對決':r.subset?'限定對決':'電影投票'
  let description=''
@@ -130,8 +150,20 @@ async function notify(id:number){
   description='最高票平手：'+leaders.results.map(x=>'《'+x.title+'》').join('、')+'\n'+'已自動開啟平票對決，請大家再投一次（每人一票）。'
  }else description=r.title?'勝出電影：《'+r.title+'》':'本輪無人投票。'
  if(r.screening)description+='\n觀影日期：'+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）'
+ const embed:DiscordEmbed={title:'🎬 CSSLAB電影會｜'+label+(r.status==='open'?'開始':'結束'),description:description.slice(0,4000),url:env.FRONTEND_URL,color:r.status==='open'?15105570:r.status==='runoff'?15844367:5763719}
+ if(r.status==='closed'&&r.winner&&r.title){
+  const title='《'+r.title+'》'+(r.year?'（'+r.year+'）':'')
+  embed.title='🏆 CSSLAB電影會｜'+label+'結果'
+  const heading='**勝出電影：'+title+'**'+(r.screening?'\n觀影日期：'+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）':'')
+  const summary=r.summary?.trim()||'暫無電影簡介'
+  const space=Math.max(0,3900-heading.length-10)
+  embed.description=heading+'\n\n**電影簡介**\n'+(summary.length>space?summary.slice(0,Math.max(0,space-1))+'…':summary)
+  const poster=winnerPoster(r.poster)
+  if(poster)embed.image={url:poster}
+  embed.fields=[{name:'預告片',value:winnerTrailer(r.trailer,r.title,r.year)}]
+ }
  const channels=await discordChannels()
- const results=await Promise.all(channels.map(channel=>sendDiscord(channel,{title:'🎬 CSSLAB電影會｜'+label+(r.status==='open'?'開始':'結束'),description:description.slice(0,4000),url:env.FRONTEND_URL,color:r.status==='open'?15105570:r.status==='runoff'?15844367:5763719})))
+ const results=await Promise.all(channels.map(channel=>sendDiscord(channel,embed)))
  for(const result of results)if(!result.ok)console.warn('Discord notification failed',result.status,result.code||0)
 
  }catch{console.warn('Discord notification failed')}

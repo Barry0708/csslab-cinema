@@ -10,5 +10,5 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "csslab-cinema"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "ab7f791e-58af-4777-bdc7-d9a152a605ba"
 migrations_dir = "migrations"

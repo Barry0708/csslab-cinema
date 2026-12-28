@@ -7,7 +7,7 @@ import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphon
 type FilmData={watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null,avatar?:string|null,hasCustomAvatar?:boolean}
 type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number,avatar?:string|null}
-type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,name:string,member:number}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
+type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
 function taipei(value?:string|null){
  return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
@@ -18,6 +18,12 @@ function Avatar({hash,name,size=28}:{hash?:string|null,name?:string,size?:number
   return <span aria-hidden="true" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:size,height:size,borderRadius:'50%',background:'rgba(255,255,255,.14)',fontSize:Math.max(11,Math.round(size*.45)),fontWeight:600,flexShrink:0}}>{(name||'?').slice(0,1).toUpperCase()}</span>
  }
  return <img src={`https://gravatar.com/avatar/${hash}?s=${size*2}&d=identicon`} width={size} height={size} alt={name||'avatar'} loading="lazy" referrerPolicy="no-referrer" style={{borderRadius:'50%',objectFit:'cover',flexShrink:0}}/>
+}
+function VoteFaces({votes,onMore}:{votes:{name?:string,avatar?:string|null}[],onMore:()=>void}){
+ const ref=useRef<HTMLDivElement>(null),[capacity,setCapacity]=useState(1)
+ useEffect(()=>{const el=ref.current;if(!el)return;const resize=()=>setCapacity(Math.max(1,Math.min(7,Math.floor((el.clientWidth+4)/32))));resize();const observer=new ResizeObserver(resize);observer.observe(el);return()=>observer.disconnect()},[])
+ const visible=votes.length>capacity?capacity-1:capacity
+ return <div ref={ref} style={{display:'flex',gap:4,alignItems:'center',minWidth:0,height:28,marginTop:6}}>{votes.slice(0,visible).map((v,i)=><span key={i} title={v.name||'投票者'} style={{display:'inline-flex',flexShrink:0}}><Avatar hash={v.avatar} name={v.name}/></span>)}{votes.length>capacity&&<button type="button" title={votes.map(v=>v.name||'投票者').join('、')} aria-label="查看完整投票者名單" onClick={onMore} style={{width:28,height:28,padding:0,borderRadius:'50%',fontSize:11,flexShrink:0}}>+{votes.length-visible}</button>}</div>
 }
 function Voters({id,count,extra}:{id:number,count:number,extra:boolean}){
  const [expanded,setExpanded]=useState(false),[message,setMessage]=useState('')
@@ -201,6 +207,7 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
  <Film/>{f.poster?<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} loading="lazy" alt="" src={f.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')} onError={e=>{if(!e.currentTarget.dataset.retry){e.currentTarget.dataset.retry='1';e.currentTarget.src=f.poster}else e.currentTarget.hidden=true}}/>:null}
  <i aria-hidden="true">✓</i></button>
  <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&(open||closed||pending)&&<Count n={people(f.id).length}/>}</button>
+ {!history&&(open||closed||pending)&&<VoteFaces votes={people(f.id)} onMore={()=>show('電影詳情',f)}/>}
  {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div>}</>}
 {me&&!modal&&(!open||history)&&error&&<p role="alert">{error}</p>}
 </main>

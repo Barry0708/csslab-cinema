@@ -231,7 +231,7 @@ export async function GET(req:Request){
  const [films,round,votes,users,reviews]=await env.DB!.batch([
  q(`SELECT p.*,${displayName} AS name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
- q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
+ q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member,b.member AS _uid,g.email AS _email,"+displayName+" AS name FROM choices b JOIN rounds r ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
  q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
  q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name,CASE WHEN r.anonymous=1 THEN NULL ELSE g.email END AS _email FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
  const avatarMap=new Map<number,string>()
@@ -239,8 +239,9 @@ export async function GET(req:Request){
   try{for(const a of (await q('SELECT member,hash FROM member_avatars').all<{member:number,hash:string}>()).results)avatarMap.set(a.member,a.hash)}catch{avatarReady=false}
  }
  const safeReviews=await Promise.all((reviews.results as Record<string,unknown>[]).map(async({_email,...r})=>({...r,avatar:r.anonymous?null:(avatarMap.get(Number(r.member))||await gravatarHash(typeof _email==='string'?_email:null))})))
+ const safeVotes=await Promise.all((votes.results as Record<string,unknown>[]).map(async({_uid,_email,...v})=>({...v,avatar:avatarMap.get(Number(_uid))||await gravatarHash(typeof _email==='string'?_email:null)})))
  const discord=me.id===1?await discordList():{channels:[]}
- return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:safeReviews})
+ return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:safeVotes,users:users.results,reviews:safeReviews})
 }
 export async function POST(req:Request){
  await initialize()

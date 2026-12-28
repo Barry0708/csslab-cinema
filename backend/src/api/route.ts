@@ -42,16 +42,32 @@ async function hookKey(){
  return crypto.subtle.importKey('raw',unpack((env as unknown as {NOTIFICATION_KEY:string}).NOTIFICATION_KEY),'AES-GCM',false,['encrypt','decrypt'])
 }
 const discordSecret=()=>String((env as unknown as {DISCORD_WEBHOOK_URL?:string}).DISCORD_WEBHOOK_URL||'').trim()
-async function notify(id:number){
- try{
+async function discordURL(){
  let url=discordSecret()
  if(!url){
   const h=await q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()
-  if(!h)return
+  if(!h)return ''
   const bytes=unpack(h.payload)
   url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12)))
  }
- if(!/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url))return
+ return /^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url)?url:''
+}
+async function sendDiscord(embed:{title:string,description:string,url?:string,color:number}){
+ try{
+  const url=await discordURL()
+  if(!url)return {ok:false,status:0,error:'Webhook 尚未設定或格式錯誤'}
+  const resp=await fetch(url+'?wait=true',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify({embeds:[embed],allowed_mentions:{parse:[]}})})
+  if(resp.ok)return {ok:true,status:resp.status}
+  const result=await resp.json().catch(()=>({})) as {code?:number}
+  return {ok:false,status:resp.status,code:result.code||0,error:'Discord 拒絕通知'}
+ }catch{return {ok:false,status:0,error:'Discord 連線或 Webhook 解密失敗'}}
+}
+async function testDiscord(){
+ const result=await sendDiscord({title:'🎬 CSSLAB電影會｜通知連線測試',description:'這是正式網站的 Discord 通知測試，不代表投票開始。',url:env.FRONTEND_URL,color:5763719})
+ return reply(result,result.ok?200:502)
+}
+async function notify(id:number){
+ try{
  const r=await q('SELECT r.*,p.title FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
  if(!r)return
  const label=r.parent?'平票對決':r.subset?'限定對決':'電影投票'
@@ -68,8 +84,8 @@ async function notify(id:number){
   description='最高票平手：'+leaders.results.map(x=>'《'+x.title+'》').join('、')+'\n'+(r.status==='runoff'?'已自動開啟平票對決，請大家再投一次（每人一票）。':'本輪平票，等待管理員裁決。')
  }else description=r.title?'勝出電影：《'+r.title+'》':'本輪無人投票。'
  if(r.screening)description+='\n觀影日期：'+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）'
- const resp=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},body:JSON.stringify({embeds:[{title:'🎬 CSSLAB電影會｜'+label+(r.status==='open'?'開始':'結束'),description:description.slice(0,4000),url:env.FRONTEND_URL,color:r.status==='open'?15105570:r.status==='runoff'||r.status==='tie'?15844367:5763719}],allowed_mentions:{parse:[]}})})
- if(!resp.ok)console.warn('Discord notification failed',resp.status)
+ const result=await sendDiscord({title:'🎬 CSSLAB電影會｜'+label+(r.status==='open'?'開始':'結束'),description:description.slice(0,4000),url:env.FRONTEND_URL,color:r.status==='open'?15105570:r.status==='runoff'||r.status==='tie'?15844367:5763719})
+ if(!result.ok)console.warn('Discord notification failed',result.status,result.code||0)
  }catch{console.warn('Discord notification failed')}
 }
 export async function settle(manual=0,extra=false){
@@ -197,6 +213,7 @@ export async function POST(req:Request){
  const me=await member(req)
  if(!me)return fail('請重新登入')
  const admin=me.id===1
+ if(admin&&action==='discordTest')return testDiscord()
  if(admin&&action==='discord'){
  const url=val('hook',500)
  if(!url){await q('DELETE FROM hooks WHERE id=?',1).run();return reply({})}

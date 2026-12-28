@@ -30,11 +30,13 @@ function Voters({id,count,extra}:{id:number,count:number,extra:boolean}){
 function Synopsis({film}:{film:FilmData}){
  const {text,translated,state}=useChinese(film.summary),original=film.original||(translated?film.summary:'')
  return <><details><summary>{text}</summary><p>{text}</p></details>
+ {translated&&<p className="translating">由 Google 翻譯</p>}
  {state!=='ready'&&<p className="translating" role="status">{state==='loading'?'正在翻譯成中文…':'暫時無法翻譯，先顯示原文。'}</p>}
  {original&&original!==text&&<details className="original"><summary>查看英文原文</summary><p lang="en">{original}</p></details>}</>
 }
 function ResultSummary({text}:{text:string}){
- return <span>{useChinese(text).text||'簡介待補'}</span>
+ const result=useChinese(text)
+ return <>{result.translated&&<small className="translating">由 Google 翻譯</small>}<span>{result.text||'簡介待補'}</span></>
 }
 let googleScript:Promise<void>|null=null
 function loadGoogle(){
@@ -145,8 +147,10 @@ async function choose(f:Partial<FilmData>){
  try{
  const p=new URLSearchParams({details:f.title||'',year:f.year||'',link:f.link||''})
  const info=await (await apiFetch('/api?'+p)).json() as Partial<FilmData>
+ // The server only sets original on a search result when it translated the summary itself.
  let summary=f.summary&&/[一-鿿]/.test(f.summary)?f.summary:info.summary||f.summary,original=f.original||info.original
- if(summary&&needsChinese(summary)){original||=summary;summary=await toChinese(summary).catch(()=>summary)}
+ const source=needsChinese(summary)?summary:f.original
+ if(source&&needsChinese(source)){original||=source;summary=await toChinese(source).then(zh=>zh+'（由 Google 翻譯）').catch(()=>summary)}
  show('確認提名',{...f,original,director:info.director||f.director,year:f.year||info.year,poster:f.poster||info.poster,link:f.link||info.link,summary,trailer:f.trailer||info.trailer})
  }catch{show('確認提名',f)}finally{B(false)}
 }

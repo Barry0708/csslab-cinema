@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS member_avatars (member INTEGER PRIMARY KEY, hash TEXT NOT NULL);

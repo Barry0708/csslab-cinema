@@ -205,6 +205,32 @@ export async function settle(manual=0,extra=false){
  if(result.meta.changes)await notify(due.id)
  return !!result.meta.changes
 }
+// Member pages are visible to every signed-in member. Emails only feed the avatar hash, and
+// anonymous reviews never show up, not even in a count: a count change would point at the author.
+const memberFrom='FROM members m LEFT JOIN google_accounts g ON g.member=m.id'
+async function memberAvatars(){
+ const custom=new Map<number,string>()
+ if(await ensureAvatarStorage()){
+  try{for(const a of (await q('SELECT member,hash FROM member_avatars').all<{member:number,hash:string}>()).results)custom.set(a.member,a.hash)}catch{avatarReady=false}
+ }
+ return async(id:number,email:string|null)=>custom.get(id)||await gravatarHash(email)
+}
+async function memberList(){
+ const rows=await q('SELECT m.id,'+displayName+' AS name,g.email AS email,(SELECT count(*) FROM pool p WHERE p.author=m.id AND p.removed=0) AS nominations,(SELECT count(*) FROM reviews r JOIN pool p ON p.id=r.film WHERE r.member=m.id AND r.anonymous=0 AND p.removed=0) AS reviews '+memberFrom+' WHERE m.active=1 ORDER BY nominations DESC,reviews DESC,m.id').all<{id:number,name:string,email:string|null,nominations:number,reviews:number}>()
+ const avatar=await memberAvatars()
+ return Promise.all(rows.results.map(async({email,...m})=>({...m,avatar:await avatar(m.id,email)})))
+}
+async function memberProfile(id:number){
+ const person=await q('SELECT m.id,'+displayName+' AS name,g.email AS email '+memberFrom+' WHERE m.id=? AND m.active=1',id).first<{id:number,name:string,email:string|null}>()
+ if(!person)return null
+ const [nominations,reviews,votes]=await env.DB!.batch([
+ q('SELECT id FROM pool WHERE author=? AND removed=0 ORDER BY id DESC',id),
+ q('SELECT r.film,r.score FROM reviews r JOIN pool p ON p.id=r.film WHERE r.member=? AND r.anonymous=0 AND p.removed=0 ORDER BY r.updated DESC',id),
+ q("SELECT r.id AS round,r.status,r.started,r.parent,CASE WHEN r.subset IS NULL THEN 0 ELSE 1 END AS extra,c.film FROM choices c JOIN rounds r ON r.id=c.round JOIN pool p ON p.id=c.film WHERE c.member=? AND r.status<>'cancelled' AND p.removed=0 ORDER BY r.id DESC,c.rowid",id)])
+ const rated=reviews.results as {film:number,score:number|null}[]
+ const avatar=await (await memberAvatars())(person.id,person.email)
+ return {id:person.id,name:person.name,avatar,nominations:(nominations.results as {id:number}[]).map(x=>x.id),ratings:rated.filter(x=>x.score),reviewCount:rated.length,votes:votes.results}
+}
 export async function GET(req:Request){
  await initialize()
  const me=await member(req)
@@ -228,6 +254,11 @@ export async function GET(req:Request){
  const rows=await q("SELECT "+displayName+" AS name FROM choices b JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id JOIN rounds r ON b.round=r.id WHERE b.film=? AND ((r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film)) ORDER BY b.rowid",Number(params.get('voters'))||0).all<{name:string}>()
  return reply({names:rows.results.map(x=>x.name)})
  }
+ if(params.has('members'))return reply({members:await memberList()})
+ if(params.has('member')){
+  const profile=await memberProfile(Number(params.get('member'))||0)
+  return profile?reply(profile):fail('找不到這位成員')
+ }
  const [films,round,votes,users,reviews]=await env.DB!.batch([
  q(`SELECT p.*,${displayName} AS name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
@@ -239,7 +270,7 @@ export async function GET(req:Request){
   try{for(const a of (await q('SELECT member,hash FROM member_avatars').all<{member:number,hash:string}>()).results)avatarMap.set(a.member,a.hash)}catch{avatarReady=false}
  }
  const safeReviews=await Promise.all((reviews.results as Record<string,unknown>[]).map(async({_email,...r})=>({...r,avatar:r.anonymous?null:(avatarMap.get(Number(r.member))||await gravatarHash(typeof _email==='string'?_email:null))})))
- const safeVotes=await Promise.all((votes.results as Record<string,unknown>[]).map(async({_uid,_email,...v})=>({...v,avatar:avatarMap.get(Number(_uid))||await gravatarHash(typeof _email==='string'?_email:null)})))
+ const safeVotes=await Promise.all((votes.results as Record<string,unknown>[]).map(async({_uid,_email,...v})=>({...v,uid:Number(_uid),avatar:avatarMap.get(Number(_uid))||await gravatarHash(typeof _email==='string'?_email:null)})))
  const discord=me.id===1?await discordList():{channels:[]}
  return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:safeVotes,users:users.results,reviews:safeReviews})
 }

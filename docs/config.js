@@ -1,1 +1,1 @@
-window.CSSLAB_API = ""; // Set HTTPS Worker URL after deployment.
+window.CSSLAB_API = "https://csslab-cinema.csslab-cinema-barry0708.workers.dev";

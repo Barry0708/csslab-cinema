@@ -1,5 +1,6 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
+import {calm,useFlip,TabLine,Count,Headline,sparks,hop,grow} from './motion'
 import {apiFetch} from './transport'
 import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2} from 'lucide-react'
 type FilmData={watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
@@ -52,6 +53,7 @@ function GoogleLogin({onCredential}:{onCredential:(credential:string)=>void}){
  },[])
  return <><div className="google-button" ref={mount}/>{msg&&<p role="alert">{msg}</p>}</>
 }
+const ready=(el:HTMLImageElement|null)=>{if(el?.complete&&el.naturalWidth)el.dataset.ready='1'}
 export default function Home(){
 const [extra,Extra]=useState(false)
 const [selected,Select]=useState<number[]>([])
@@ -74,7 +76,7 @@ const dirty=ids.length!==saved.length||ids.some(id=>!saved.includes(id))
 const when=round.screening?dateLabel(round.screening)+' '+(round.showtime||'時間待定'):'日期待定'
 const top=pool.filter(f=>people(f.id).length&&people(f.id).length===people(pool[0].id).length)
 useEffect(()=>{let live=true
-async function reload(){try{const res=await apiFetch('/api?extra='+Number(extra),{cache:'no-store'});const d=await res.json() as Data;if(live){D(d.me?d:{...blank,googleOnly:d.googleOnly});if(!d.me&&me)M('')}}catch{if(live)E('無法更新，請重新整理')}}
+async function reload(){try{const res=await apiFetch('/api?extra='+Number(extra),{cache:'no-store'});const d=await res.json() as Data;if(live){seen.current[Number(extra)]=d.me?d:undefined;D(d.me?d:{...blank,googleOnly:d.googleOnly});if(!d.me&&me)M('')}}catch{if(live)E('無法更新，請重新整理')}}
 reload();const timer=setInterval(reload,10000);return()=>{live=false;clearInterval(timer)}},[rev,me?.id,extra])
 useEffect(()=>{
  if(!open||!round.deadline)return
@@ -83,25 +85,34 @@ useEffect(()=>{
  const timer=setTimeout(()=>R(v=>v+1),delay+250)
  return()=>clearTimeout(timer)
 },[open,round.deadline])
-function show(m='',f:Partial<FilmData>={}){Select([]);M(m);F(f);E('');A([]);Q('')}
+const closer=useRef<ReturnType<typeof setTimeout>>(undefined),[leaving,Leave]=useState(false)
+function show(m='',f:Partial<FilmData>={}){
+ clearTimeout(closer.current);E('')
+ const swap=()=>{Leave(false);Select([]);M(m);F(f);A([]);Q('')}
+ if(m||!modal||calm())return swap()
+ Leave(true);closer.current=setTimeout(swap,180)
+}
 const isSpecial=extra
+const seen=useRef<(Data|undefined)[]>([]),[way,Way]=useState(0)
 async function act(action:string,extra:object={}){
  B(true);E('')
  try{const res=await apiFetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,extra:Number(isSpecial),round:round.id,...extra})})
  const d=await res.json() as {error:string,token:string,secret:string}
  if(!res.ok){E(d.error);R(n=>n+1);return}
  if(action==='logout')setDraft(null)
- if(action==='logout'){D(blank);H(false);L('login')}
+ if(action==='logout'){seen.current=[];M('');D(blank);H(false);L('login')}
  if(action==='cast'||action==='login'||action==='join'||action==='change'||action==='google'){
  const check=await apiFetch('/api?extra='+Number(isSpecial),{cache:'no-store'})
  const current=await check.json() as Data
  if(!current.me){E('登入狀態未建立，請重新整理或使用 Safari／Chrome 開啟網站。');return}
  D(current);setDraft(null)
+ if(action==='cast'){const bar=document.querySelector<HTMLElement>('.ballot');if(bar){hop(bar);sparks(bar,26)}}
  }
  show()
  R(n=>n+1)
  }catch{E('連線失敗，請再試一次')}finally{B(false)}
 }
+const view=history?'history':extra?'duel':'vote',wall=useFlip(view)
 const [finding,Find]=useState(false),[retry,Retry]=useState(0)
 const own=data.reviews.find(r=>r.film===film.id&&r.member===me?.id)
 useEffect(()=>{
@@ -136,13 +147,16 @@ const login=data.googleOnly===undefined?<div className="login"><h2>進入放映�
 <button className="gold" disabled={busy}>{busy?'處理中…':mode==='join'?'註冊':'登入'}</button></form>
 {error&&<p role="alert">{error}</p>}</div>
 function tab(special:boolean,archive=false){
+ const place=(h:boolean,e:boolean)=>h?2:e?1:0
+ Way(Math.sign(place(archive,special)-place(history,extra)))
  H(archive)
- if(special!==extra){D(old=>({...blank,me:old.me,googleOnly:old.googleOnly,users:old.users,films:old.films}));Extra(special)}
+ if(special!==extra){const last=seen.current[Number(special)]
+ D(old=>last&&last.me?.id===old.me?.id?last:{...blank,me:old.me,googleOnly:old.googleOnly,users:old.users,films:old.films});Extra(special)}
 }
-return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div className="tabs"><button className={!history&&!extra?'active':''} onClick={()=>tab(false)}><Ticket/>電影投票</button><button className={extra?'active':''} onClick={()=>tab(true)}>限定對決</button><button className={history?'active':''} onClick={()=>tab(false,true)}><Popcorn/>已看片單</button></div>
+return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div className="tabs"><button className={!history&&!extra?'active':''} onClick={()=>tab(false)}><Ticket/>電影投票</button><button className={extra?'active':''} onClick={()=>tab(true)}>限定對決</button><button className={history?'active':''} onClick={()=>tab(false,true)}><Popcorn/>已看片單</button><TabLine at={view}/></div>
 <button className="user" onClick={()=>me?show('我的帳號'):document.querySelector('.login')?.scrollIntoView({behavior:'smooth',block:'center'})}><UserRound/>{me?.name||'登入'}</button></nav></header>
- <main className={!history&&(extra||tie||pending)?'duel-page':''}><section className={!history&&(extra||tie||pending)?'duel-hero':''}>{!history&&(extra||tie||pending)&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':(i%2?90+(i*7)%10:(i*7)%10)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro"><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
-<h1>{history?'放映回顧':closed?'票選結果':pending?'平票待裁決':tie?'平票對決':extra?'限定對決':'這週看什麼？'}</h1>
+ <main className={!history&&(extra||tie||pending)?'duel-page':''}><section className={!history&&(extra||tie||pending)?'duel-hero':''}><div className="scene" aria-hidden="true"/>{!history&&(extra||tie||pending)&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':(i%2?90+(i*7)%10:(i*7)%10)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro" key={view} style={{'--way':way} as React.CSSProperties}><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
+<Headline text={history?'放映回顧':closed?'票選結果':pending?'平票待裁決':tie?'平票對決':extra?'限定對決':'這週看什麼？'}/>
 {!history&&(open||closed)&&round.screening&&<p className="screenDate">預定觀影　{when}（台灣時間）</p>}
 {!history&&(open||closed)&&<p>{closed?'《'+winner?.title+'》 · '+people(round.winner).length+' 票':(single?'每人限選一部':'可選多部')+'，按「送出投票」才計票。'}</p>}
 {!history&&open&&round.deadline&&<p className="due">截止時間　{taipei(round.deadline).replace('T',' ')}（台灣時間）</p>}
@@ -164,18 +178,18 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
  {error&&<span role="alert">{error}</span>}</div>
  <button type="button" className="gold" disabled={busy||!dirty} onClick={()=>act('cast',{ids})}>{busy?'處理中…':dirty&&!ids.length?'撤回投票':'送出投票'}</button>
 </div>}
- <div className={'wall '+(!history&&(extra||tie||pending)?'duel-wall':'')}>{ordered.filter(f=>history||!closed||f.id!==winner?.id).map(f=>{
+ <div key={view} ref={wall} className={'wall '+(!history&&(extra||tie||pending)?'duel-wall':'')}>{ordered.filter(f=>history||!closed||f.id!==winner?.id).map(f=>{
  const canVote=!history&&open&&(!tie||!!f.eligible)
  const chosen=!history&&ids.includes(f.id)
- return <div key={f.id} className={'tile '+(chosen?'chosen':'')}>
- <button className="cover" aria-label={(canVote?chosen?'取消選取':'選取':'查看詳情')+'：'+f.title} aria-pressed={canVote?chosen:undefined} disabled={canVote&&busy} onClick={()=>canVote?setDraft({round:round.id,ids:chosen?ids.filter(i=>i!==f.id):single?[f.id]:[...ids,f.id]}):show('電影詳情',f)}>
- <Film/>{f.poster?<img loading="lazy" alt="" src={f.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')} onError={e=>{if(!e.currentTarget.dataset.retry){e.currentTarget.dataset.retry='1';e.currentTarget.src=f.poster}else e.currentTarget.hidden=true}}/>:null}
- {chosen&&<i>✓</i>}</button>
- <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&<b>{people(f.id).length} 票</b>}</button>
+ return <div key={f.id} data-id={f.id} className={'tile '+(chosen?'chosen':'')}>
+ <button className="cover" aria-label={(canVote?chosen?'取消選取':'選取':'查看詳情')+'：'+f.title} aria-pressed={canVote?chosen:undefined} disabled={canVote&&busy} onClick={e=>{if(!canVote)return show('電影詳情',f);hop(e.currentTarget,!chosen);setDraft({round:round.id,ids:chosen?ids.filter(i=>i!==f.id):single?[f.id]:[...ids,f.id]})}}>
+ <Film/>{f.poster?<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} loading="lazy" alt="" src={f.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')} onError={e=>{if(!e.currentTarget.dataset.retry){e.currentTarget.dataset.retry='1';e.currentTarget.src=f.poster}else e.currentTarget.hidden=true}}/>:null}
+ <i aria-hidden="true">✓</i></button>
+ <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&<Count n={people(f.id).length}/>}</button>
  {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div></>}
 {me&&!modal&&(!open||history)&&error&&<p role="alert">{error}</p>}
 </main>
-{modal&&<div className="shade" onClick={e=>{if(e.target===e.currentTarget&&!busy)show()}}><div className={'dialog '+(modal==='電影詳情'?'wide':'')} role="dialog" aria-modal="true"><div className="bar"><h2>{modal}</h2><button aria-label="關閉" disabled={busy} onClick={()=>show()}><X/></button></div>
+{modal&&<div className={'shade '+(leaving?'leaving':'')} inert={leaving} onClick={e=>{if(e.target===e.currentTarget&&!busy)show()}}><div key={modal} ref={grow} className={'dialog '+(modal==='電影詳情'?'wide':'')} role="dialog" aria-modal="true"><div className="bar"><h2>{modal}</h2><button aria-label="關閉" disabled={busy} onClick={()=>show()}><X/></button></div>
 {modal==='電影詳情'&&films.filter(f=>f.id===film.id).map(f=>{const reviews=data.reviews.filter(r=>r.film===f.id),rated=reviews.filter(r=>r.score),avg=rated.length?(rated.reduce((a,r)=>a+Number(r.score),0)/rated.length/2).toFixed(1):'',v=people(f.id),term=encodeURIComponent(f.title+' '+f.year)
 return <div className="info" key={f.id}>
 <div className="bar"><h3>{f.title} <span>{f.year}</span></h3> {history?<b>{avg?'★ '+avg+' / 5 · '+rated.length+' 人評分':'尚無評分'}</b>:<b>{closed&&winner?.id===f.id?'★ 勝出　':''}{v.length} 票</b>}</div>

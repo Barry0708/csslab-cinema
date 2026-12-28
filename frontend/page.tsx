@@ -2,11 +2,12 @@
 import {useState,useEffect,useRef} from 'react'
 import {calm,useFlip,TabLine,Count,Headline,sparks,hop,grow} from './motion'
 import {apiFetch} from './transport'
+import {translateToZhTw,hasChinese} from './translation'
 import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2} from 'lucide-react'
 type FilmData={watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null}
 type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number}
-type Data={googleOnly?:boolean,linked?:boolean,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,name:string,member:number}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
+type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,name:string,member:number}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
 function taipei(value?:string|null){
  return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
@@ -100,6 +101,7 @@ async function act(action:string,extra:object={}){
  const d=await res.json() as {error:string,token:string,secret:string,status?:number,code?:number}
  if(action==='discordTest'){if(res.ok)window.alert('Discord 測試通知已成功送出。');else E(d.error+(d.status?'（HTTP '+d.status+(d.code?'，Discord '+d.code:'')+'）':''));return}
  if(!res.ok){E(d.error);R(n=>n+1);return}
+ if(action==='discordAdd'||action==='discordRemove'){R(n=>n+1);return true}
  if(action==='logout')setDraft(null)
  if(action==='logout'){seen.current=[];M('');D(blank);H(false);L('login')}
  if(action==='cast'||action==='login'||action==='join'||action==='change'||action==='google'){
@@ -133,11 +135,17 @@ useEffect(()=>{
 },[query,modal,retry])
 async function choose(f:Partial<FilmData>){
  show('查找電影資料',f);B(true)
+ let info:Partial<FilmData>={}
  try{
- const p=new URLSearchParams({details:f.title||'',year:f.year||'',link:f.link||''})
- const info=await (await apiFetch('/api?'+p)).json() as Partial<FilmData>
- show('確認提名',{...f,original:f.original||info.original,director:info.director||f.director,year:f.year||info.year,poster:f.poster||info.poster,link:f.link||info.link,summary:f.summary&&/[一-鿿]/.test(f.summary)?f.summary:info.summary||f.summary,trailer:f.trailer||info.trailer})
- }catch{show('確認提名',f)}finally{B(false)}
+  const p=new URLSearchParams({details:f.title||'',year:f.year||'',link:f.link||''})
+  info=await (await apiFetch('/api?'+p)).json() as Partial<FilmData>
+ }catch{}
+ try{
+  const raw=f.summary&&hasChinese(f.summary)?f.summary:info.summary||f.summary||''
+  const original=f.original||info.original||(!hasChinese(raw)?raw:'')
+  const summary=raw&&!hasChinese(raw)?await translateToZhTw(raw,/[\u3040-\u30ff]/.test(raw)?'ja':'en'):raw
+  show('確認提名',{...f,original,director:info.director||f.director,year:f.year||info.year,poster:f.poster||info.poster,link:f.link||info.link,summary,trailer:f.trailer||info.trailer})
+ }finally{B(false)}
 }
 const newPassword=<><input type="password" required name="password" autoComplete="new-password" placeholder="新密碼" aria-label="新密碼"/><input type="password" required name="confirm" autoComplete="new-password" placeholder="再次輸入新密碼" aria-label="確認新密碼"/></>
 const login=data.googleOnly===undefined?<div className="login"><h2>進入放映室</h2><p>載入中…</p>{error&&<p role="alert">{error}</p>}</div>:data.googleOnly?<div className="login google-login" id="sign-in"><h2>進入放映室</h2><p>僅限 @gs.ncku.edu.tw 成大 Google 帳號。</p><GoogleLogin key={rev} onCredential={credential=>act('google',{credential})}/>{busy&&<p>登入中…</p>}{error&&<p role="alert">{error}</p>}</div>:<div className="login"><h2>進入放映室</h2><div className="modes">{modes.map(([key,label,Icon])=><button key={key} className={mode===key?'on':''} onClick={()=>{L(key);E('')}}><Icon size={18}/>{label}</button>)}</div>
@@ -210,8 +218,17 @@ return <div className="info" key={f.id}>
  {modal==='我的帳號'&&<><p>{me?.name} · {admin?'最高管理員':'會員'}</p>{me?.account&&<p className="account-id">Google 帳號　{me.account}</p>}<form className="profileForm" onSubmit={e=>{e.preventDefault();act('profile',Object.fromEntries(new FormData(e.currentTarget)))}}><label>顯示名稱<input required name="name" maxLength={24} defaultValue={me?.name} autoComplete="nickname"/></label><button className="gold" disabled={busy}>儲存名稱</button></form>{!data.googleOnly&&<button onClick={()=>show('設定密碼')}>{me?.legacy?'設定密碼':'修改密碼'}</button>}{admin&&<><h3>會員管理</h3>{users.filter(u=>u.id!==1).map(u=><div className="bar member-row" key={u.id}><div><strong>{u.name}</strong>{u.account&&<small>{u.account}</small>}</div><button onClick={()=>act('toggle',{id:u.id})}>{u.active?'停用':'啟用'}</button></div>)}</>}<button onClick={()=>act('logout')}>登出</button></>}
 {modal==='設定密碼'&&!data.googleOnly&&<form className="passwordForm" onSubmit={e=>{e.preventDefault();act('change',Object.fromEntries(new FormData(e.currentTarget)))}}><p>儲存後，其他裝置會登出。</p>{!me?.legacy&&<input required name="old" type="password" autoComplete="current-password" placeholder="目前密碼" aria-label="目前密碼"/>}{newPassword}<button disabled={busy} className="gold">儲存密碼</button></form>}
 {modal==='管理投票'&&<>
-<details><summary>Discord 通知 · {data.linked?'已設定':'未設定'}</summary>
-<form onSubmit={e=>{e.preventDefault();act('discord',Object.fromEntries(new FormData(e.currentTarget)))}}><input required name="hook" autoComplete="off" type="password" placeholder="Discord 頻道 Webhook 網址"/><button disabled={busy}>儲存通知設定</button></form>{data.linked&&<><button disabled={busy} onClick={()=>act('discordTest')}>測試 Discord 通知</button><button onClick={()=>act('discord',{hook:''})}>停用通知</button></>}</details>
+<details><summary>Discord 通知 · {(data.channels?.length??(data.linked?1:0))} 個頻道</summary>
+{data.discordError&&<p role="alert">{data.discordError}</p>}
+{(data.channels??(data.linked?[{id:'legacy',name:'電影會公告頻道'}]:[])).map((channel,i)=><div className="discord-channel" key={channel.id}>
+ <strong>Webhook {i+1} · {channel.name}</strong>
+ <div className="row"><button type="button" disabled={busy} onClick={()=>act('discordTest',{channelId:channel.id})}>測試通知</button><button type="button" disabled={busy} onClick={()=>{if(confirm('移除「'+channel.name+'」的通知設定？'))act('discordRemove',{channelId:channel.id})}}>移除頻道</button></div>
+</div>)}
+{(data.channels?.length??0)<6&&<form onSubmit={async e=>{e.preventDefault();const form=e.currentTarget;if(await act('discordAdd',Object.fromEntries(new FormData(form))))form.reset()}}>
+ <input name="channelName" maxLength={60} autoComplete="off" placeholder="頻道名稱（例如：電影會公告）" aria-label="頻道名稱"/>
+ <input required name="hook" autoComplete="off" type="password" placeholder="Discord 頻道 Webhook 網址" aria-label="Webhook 網址"/>
+ <button disabled={busy}><Plus size={16}/> 新增通知頻道</button>
+</form>}</details>
 {pending&&<><h3>平票裁決 · 請選出勝片</h3>{top.map(f=><button key={f.id} disabled={busy} onClick={()=>{if(confirm('確定由《'+f.title+'》勝出？'))act('decide',{id:f.id})}}>{f.title} · {people(f.id).length} 票</button>)}</>}
 {closed&&<form onSubmit={e=>{e.preventDefault();act('schedule',Object.fromEntries(new FormData(e.currentTarget)))}}><label>放映日期<input type="date" required name="screening" defaultValue={round.screening||''}/></label><label>放映時間（台灣時間）<input type="time" name="watchTime" defaultValue={round.showtime||''}/></label><button>更新放映時間</button></form>}
 {!closed&&!pending&&<form key={String(round.id)+round.deadline} className="deadline" onSubmit={e=>{
@@ -238,3 +255,4 @@ return <div className="info" key={f.id}>
 <label>片名<input required name="title" maxLength={100} defaultValue={film.title}/></label><label>導演<input name="director" maxLength={200} placeholder="可手動補上導演" defaultValue={film.director}/></label><label>年份<input name="year" pattern="[0-9]{4}" defaultValue={film.year}/></label><label>簡介<textarea rows={5} name="summary" maxLength={4000} defaultValue={film.summary}/></label><a href={film.trailer||'https://www.youtube.com/results?search_query='+encodeURIComponent((film.title||'')+' '+(film.year||'')+' 官方預告')} target="_blank" rel="noreferrer"><Play/>{film.trailer?'預覽找到的預告':'在 YouTube 搜尋預告'}</a><label>預告網址（選填，留空提供 YouTube 搜尋）<input name="trailer" type="url" defaultValue={film.trailer}/></label>
 <button className="gold" disabled={busy}>儲存</button></form>}
 {error&&<p role="alert">{error}</p>}</div></div>}</>}
+

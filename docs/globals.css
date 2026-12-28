@@ -59,3 +59,6 @@ html,body{overflow-x:clip}html:has(.shade){overflow:hidden}body:has(.shade){over
 @keyframes arena-ember{0%{transform:translate(0,0) rotate(22deg) scale(.6);opacity:0}14%{opacity:.9}60%{opacity:.75}100%{transform:translate(var(--drift),-116vh) rotate(-18deg) scale(.24);opacity:0}}
 @media(max-width:760px){.duel-page{min-height:calc(100svh - 120px)}.duel-atmosphere i:nth-child(n+25){display:none}.duel-atmosphere:before{opacity:.4}}
 @media(prefers-reduced-motion:reduce){.duel-page:before,.duel-atmosphere:before,.duel-atmosphere:after{animation:none;opacity:.65}.duel-atmosphere i{display:none}}
+
+
+.discord-channel{padding:12px 0;border-bottom:1px solid #ffffff18}.discord-channel strong{display:block;margin-bottom:8px;overflow-wrap:anywhere}.discord-channel .row{display:flex;gap:8px;flex-wrap:wrap}.discord-channel+form{margin-top:16px}

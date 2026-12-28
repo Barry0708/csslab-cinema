@@ -1,4 +1,4 @@
-import {searchMovies,lookup,chinese} from '../movies'
+import {searchMovies,lookup} from '../movies'
 import {env} from 'cloudflare:workers'
 import {verifyGoogle} from '../google'
 import {hash,random,cookie} from '../session'
@@ -45,22 +45,37 @@ const discordSecret=()=>String((env as unknown as {DISCORD_WEBHOOK_URL?:string})
 type DiscordResult={ok:boolean,status:number,code?:number,error?:string}
 const validDiscordURL=(url:string)=>/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url)
 const disabledHook='v2:disabled'
+type DiscordChannel={id:string,name:string,url:string}
+const maxDiscordChannels=6
 async function savedDiscord(){return q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()}
-async function discordLinked(){
- const h=await savedDiscord()
- if(h?.payload===disabledHook)return false
- return !!h?.payload||!!discordSecret()
+async function decryptHook(payload:string){
+ const bytes=unpack(payload)
+ return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12)))
 }
-async function discordURL():Promise<{url:string,source:string}>{
- const h=await savedDiscord()
- if(h?.payload===disabledHook)return {url:'',source:'已停用'}
- const configured=discordSecret()
- const preferred=h?.payload.startsWith('v2:')
- if(configured&&!preferred)return {url:configured,source:'Cloudflare Runtime Secret'}
- if(!h)return {url:'',source:'未設定'}
- const bytes=unpack(preferred?h.payload.slice(3):h.payload)
- const url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12))).trim()
- return {url,source:'網站儲存設定'}
+async function discordChannels(h?:{payload:string}|null):Promise<DiscordChannel[]>{
+ if(h===undefined)h=await savedDiscord()
+ if(h?.payload===disabledHook)return []
+ if(h?.payload.startsWith('v3:')){
+  const channels=JSON.parse(await decryptHook(h.payload.slice(3))) as DiscordChannel[]
+  if(!Array.isArray(channels)||channels.length>maxDiscordChannels||channels.some(c=>typeof c.id!=='string'||typeof c.name!=='string'||!validDiscordURL(c.url)))throw Error('invalid webhook configuration')
+  return channels
+ }
+ const configured=discordSecret(),preferred=h?.payload.startsWith('v2:')
+ if(configured&&!preferred)return [{id:'legacy',name:'電影會公告頻道',url:configured}]
+ if(!h)return []
+ const url=(await decryptHook(preferred?h.payload.slice(3):h.payload)).trim()
+ return [{id:'legacy',name:'電影會公告頻道',url}]
+}
+async function storeDiscord(channels:DiscordChannel[],previous:{payload:string}|null){
+ const iv=crypto.getRandomValues(new Uint8Array(12))
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await hookKey(),enc.encode(JSON.stringify(channels)))
+ const payload='v3:'+btoa(String.fromCharCode(...iv,...new Uint8Array(ct)))
+ const result=previous?await q('UPDATE hooks SET payload=? WHERE id=1 AND payload=?',payload,previous.payload).run():await q('INSERT OR IGNORE INTO hooks VALUES(1,?)',payload).run()
+ return !!result.meta.changes
+}
+async function discordList(){
+ try{return {channels:(await discordChannels()).map(({id,name})=>({id,name}))}}
+ catch{return {channels:[],discordError:'無法解密既有通知設定，請確認 NOTIFICATION_KEY。'}}
 }
 async function verifyDiscordURL(url:string):Promise<string>{
  const controller=new AbortController()
@@ -73,11 +88,9 @@ async function verifyDiscordURL(url:string):Promise<string>{
  }catch{return 'Discord 連線失敗，尚未更改通知設定。'}
  finally{clearTimeout(timeout)}
 }
-async function sendDiscord(embed:{title:string,description:string,url?:string,color:number}):Promise<DiscordResult>{
- let config:{url:string,source:string}
- try{config=await discordURL()}
- catch{return {ok:false,status:0,error:'網站儲存的 Webhook 無法讀取或解密。請確認 Cloudflare Runtime Secret 或重新儲存網站通知設定。'}}
- if(!validDiscordURL(config.url))return {ok:false,status:0,error:'Webhook 尚未設定或格式錯誤（來源：'+config.source+'）'}
+async function sendDiscord(channel:DiscordChannel,embed:{title:string,description:string,url?:string,color:number}):Promise<DiscordResult>{
+ const config={url:channel.url,source:channel.name}
+ if(!validDiscordURL(config.url))return {ok:false,status:0,error:'Webhook 格式錯誤'}
  const controller=new AbortController()
  const timeout=setTimeout(()=>controller.abort(),15000)
  try{
@@ -91,14 +104,18 @@ async function sendDiscord(embed:{title:string,description:string,url?:string,co
   return {ok:false,status:0,error:'Discord '+kind+'（來源：'+config.source+'）'}
  }finally{clearTimeout(timeout)}
 }
-async function testDiscord(){
- const result=await sendDiscord({title:'🎬 CSSLAB電影會｜通知連線測試',description:'這是正式網站的 Discord 通知測試，不代表投票開始。',url:env.FRONTEND_URL,color:5763719})
- return reply(result,result.ok?200:502)
+async function testDiscord(channelId:string){
+ try{
+  const channel=(await discordChannels()).find(c=>c.id===channelId)
+  if(!channel)return fail('找不到通知頻道，請重新整理')
+  const result=await sendDiscord(channel,{title:'🎬 CSSLAB電影會｜通知連線測試',description:'這是正式網站的 Discord 通知測試，不代表投票開始。',url:env.FRONTEND_URL,color:5763719})
+  return reply(result,result.ok?200:502)
+ }catch{return fail('無法讀取通知設定')}
 }
 async function notify(id:number){
  try{
  const r=await q('SELECT r.*,p.title FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
- if(!r)return
+ if(!r||r.status==='tie')return
  const label=r.parent?'平票對決':r.subset?'限定對決':'電影投票'
  let description=''
  if(r.status==='open'){
@@ -108,13 +125,15 @@ async function notify(id:number){
    const candidates=await q(`SELECT p.title FROM pool p JOIN rounds r ON r.id=? WHERE p.removed=0 AND p.watched IS NULL AND ${eligible} ORDER BY p.id`,id).all<{title:string}>()
    description+='\n候選電影：'+candidates.results.map(x=>'《'+x.title+'》').join('、')
   }
- }else if(r.status==='runoff'||r.status==='tie'){
+ }else if(r.status==='runoff'){
   const leaders=await q('WITH totals AS (SELECT p.title,p.id,count(*) n FROM choices c JOIN pool p ON p.id=c.film WHERE c.round=? AND p.removed=0 AND p.watched IS NULL GROUP BY p.id) SELECT title FROM totals WHERE n=(SELECT max(n) FROM totals)',id).all<{title:string}>()
-  description='最高票平手：'+leaders.results.map(x=>'《'+x.title+'》').join('、')+'\n'+(r.status==='runoff'?'已自動開啟平票對決，請大家再投一次（每人一票）。':'本輪平票，等待管理員裁決。')
+  description='最高票平手：'+leaders.results.map(x=>'《'+x.title+'》').join('、')+'\n'+'已自動開啟平票對決，請大家再投一次（每人一票）。'
  }else description=r.title?'勝出電影：《'+r.title+'》':'本輪無人投票。'
  if(r.screening)description+='\n觀影日期：'+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）'
- const result=await sendDiscord({title:'🎬 CSSLAB電影會｜'+label+(r.status==='open'?'開始':'結束'),description:description.slice(0,4000),url:env.FRONTEND_URL,color:r.status==='open'?15105570:r.status==='runoff'||r.status==='tie'?15844367:5763719})
- if(!result.ok)console.warn('Discord notification failed',result.status,result.code||0)
+ const channels=await discordChannels()
+ const results=await Promise.all(channels.map(channel=>sendDiscord(channel,{title:'🎬 CSSLAB電影會｜'+label+(r.status==='open'?'開始':'結束'),description:description.slice(0,4000),url:env.FRONTEND_URL,color:r.status==='open'?15105570:r.status==='runoff'?15844367:5763719})))
+ for(const result of results)if(!result.ok)console.warn('Discord notification failed',result.status,result.code||0)
+
  }catch{console.warn('Discord notification failed')}
 }
 export async function settle(manual=0,extra=false){
@@ -159,7 +178,8 @@ export async function GET(req:Request){
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
  q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
  q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
- return reply({me,googleOnly:googleEnabled(),linked:me.id===1&&await discordLinked(),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
+ const discord=me.id===1?await discordList():{channels:[]}
+ return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
 }
 export async function POST(req:Request){
  await initialize()
@@ -242,19 +262,27 @@ export async function POST(req:Request){
  const me=await member(req)
  if(!me)return fail('請重新登入')
  const admin=me.id===1
- if(admin&&action==='discordTest')return testDiscord()
- if(admin&&action==='discord'){
- const url=val('hook',500)
- if(!url){await q('INSERT OR REPLACE INTO hooks VALUES(?,?)',1,disabledHook).run();return reply({})}
- if(!validDiscordURL(url))return fail('請使用 Discord 頻道的完整 Webhook 網址')
- const error=await verifyDiscordURL(url)
- if(error)return fail(error)
- try{
-  const iv=crypto.getRandomValues(new Uint8Array(12))
-  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await hookKey(),new TextEncoder().encode(url))
-  await q('INSERT OR REPLACE INTO hooks VALUES(?,?)',1,'v2:'+btoa(String.fromCharCode(...iv,...new Uint8Array(ct)))).run()
-  return reply({})
- }catch{return fail('無法加密儲存 Webhook，請確認 NOTIFICATION_KEY。')}
+ if(admin&&action==='discordTest')return testDiscord(val('channelId',80)||'legacy')
+ if(admin&&(action==='discordAdd'||action==='discordRemove'||action==='discord')){
+  try{
+   const previous=await savedDiscord()
+   const channels=await discordChannels(previous)
+   if(action==='discordRemove'){
+    const channelId=val('channelId',80)
+    if(!channels.some(c=>c.id===channelId))return fail('找不到通知頻道')
+    return await storeDiscord(channels.filter(c=>c.id!==channelId),previous)?reply({}):fail('通知設定已更新，請重試')
+   }
+   const url=val('hook',500)
+   if(!validDiscordURL(url))return fail('請使用 Discord 頻道的完整 Webhook 網址')
+   const hookId=url.split('/')[5]
+   if(channels.some(c=>c.url.split('/')[5]===hookId))return fail('此 Webhook 已經設定')
+   if(channels.length>=maxDiscordChannels)return fail('最多可設定六個通知頻道')
+   const error=await verifyDiscordURL(url)
+   if(error)return fail(error)
+   const name=val('channelName',60)||'Webhook '+(channels.length+1)
+   const updated=[...channels,{id:random(),name,url}]
+   return await storeDiscord(updated,previous)?reply({}):fail('通知設定已更新，請重試')
+  }catch{return fail('無法加密或讀取 Webhook，請確認 NOTIFICATION_KEY。')}
  }
  if(action==='logout'){
  await q('DELETE FROM sessions WHERE token=?',await hash(cookie(req,'club'))).run()
@@ -286,7 +314,7 @@ export async function POST(req:Request){
  if(!/[一-鿿]/.test(title))return fail('請填寫中文片名')
  const english=summary&&!/[一-鿿]/.test(summary)
  const original=english?summary:val('original',4000)
- const display=english?await chinese(summary):summary
+ const display=summary
 
  const args=[title,year,val('director',200),display||original||'簡介待補',original,/^https:\/\/(?:[\w.-]+\.mzstatic\.com|images\.metahub\.space|image\.tmdb\.org|m\.media-amazon\.com)\//.test(poster)?poster:'',/^https:\/\/(?:(?:itunes|tv)\.apple\.com|www\.imdb\.com)\//.test(link)?link:'',trailer]
  const dup='NOT EXISTS(SELECT 1 FROM pool WHERE lower(title)=lower(?) AND year=? AND removed=0 AND id<>?)'
@@ -340,4 +368,5 @@ export async function POST(req:Request){
  if(result.meta.changes&&(action==='start'||action==='decide'))await notify(action==='start'?Number(result.meta.last_row_id):round)
  return result.meta.changes?reply({}):fail(action==='vote'?'投票已截止或你已經投過票':action==='add'||action==='edit'?'已有相同電影':'請確認票數、投票狀態或是否已投票')
 }
+
 

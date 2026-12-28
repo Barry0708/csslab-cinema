@@ -1,7 +1,8 @@
 type Movie={original?:string,director?:string,title:string,year:string,summary:string,poster:string,link:string,trailer:string}
 type Meta={director?:string[]|string,imdb_id?:string,id?:string,name:string,year?:string,releaseInfo?:string,poster?:string,description?:string,trailers?:{source:string,type:string}[],trailerStreams?:{ytId:string,title:string}[]}
 async function json<T>(url:string):Promise<T|undefined>{
- try{const r=await fetch(url,{signal:AbortSignal.timeout(4200),headers:{'User-Agent':'CSSLABCinema/1.0 (https://barry0708.github.io/csslab-cinema/)'}});if(r.ok)return await r.json() as T}catch{}
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),4200)
+ try{const r=await fetch(url,{signal:controller.signal,headers:{'User-Agent':'CSSLABCinema/1.0 (https://barry0708.github.io/csslab-cinema/)'}});if(r.ok)return await r.json() as T}catch{}finally{clearTimeout(timer)}
 }
 const base='https://v3-cinemeta.strem.io/'
 const encode=encodeURIComponent
@@ -38,7 +39,6 @@ export async function searchMovies(term:string){
  prior.poster||=m.poster
  }
  for(const item of out)if(item.summary&&!/[一-鿿]/.test(item.summary))item.original=item.summary
- await Promise.all(out.map(async item=>{const zh=await chinese(item.summary,true);item.summary=zh||item.summary}))
  return out
 }
 export async function lookup(title:string,year:string,link:string){
@@ -57,28 +57,10 @@ export async function lookup(title:string,year:string,link:string){
  }
  if(!id)return fallback
  const m=(await json<{meta:Meta}>(base+'meta/movie/'+id+'.json'))?.meta
- const summary=await chinese(fallback.summary||m?.description||"",true)
+ const summary=fallback.summary||m?.description||""
  return {director:Array.isArray(m?.director)?m.director.join("、"):m?.director||fallback.director||"",original:fallback.original||m?.description||'',summary,trailer:youtube(m),poster:m?.poster||'',link:'https://www.imdb.com/title/'+id+'/'}
 }
 
-const translations=new Map<string,string>()
-export async function chinese(text:string,publicCatalog=false){
- if(!text||text.length>1800||/[\u3400-\u9fff]/.test(text))return text
- const cached=translations.get(text)
- if(cached)return cached
- const result=await json<[Array<[string]>]>('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-TW&dt=t&q='+encode(text.slice(0,1800)))
- let zh=Array.isArray(result?.[0])?result[0].map(part=>part?.[0]||'').join(''):''
- if(publicCatalog&&!/[一-鿿]/.test(zh)&&new TextEncoder().encode(text).length<=500){
- const alt=await json<{responseStatus:number,responseData?:{translatedText:string}}>('https://api.mymemory.translated.net/get?langpair=en%7Czh-TW&q='+encode(text))
- if(alt?.responseStatus===200)zh=alt.responseData?.translatedText||''
- }
- if(zh&&/[\u3400-\u9fff]/.test(zh)){
- if(translations.size>=200)translations.clear()
- translations.set(text,zh)
- return zh
- }
- return text
-}
 async function wikiMovies(term:string):Promise<Movie[]>{
  const wd='https://www.wikidata.org/w/api.php?format=json&'
  const [items,pages]=await Promise.all([
@@ -99,3 +81,4 @@ async function wikiMovies(term:string):Promise<Movie[]>{
  }
  return movies
 }
+

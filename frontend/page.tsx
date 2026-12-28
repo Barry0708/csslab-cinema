@@ -29,11 +29,11 @@ type Person={id:number,name:string,avatar?:string|null}
 type MemberRow=Person&{nominations:number,reviews:number}
 type Vote={round:number,status:string,started:string,parent:number|null,extra:number,film:number}
 type Profile=Person&{nominations:number[],ratings:{film:number,score:number}[],reviewCount:number,votes:Vote[]}
-function useApi<T>(path:string){
+function useApi<T>(path:string,key:keyof T){
  const [value,setValue]=useState<T>(),[failed,setFailed]=useState(false)
  useEffect(()=>{
  let live=true
- apiFetch(path,{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as T;if(live)setValue(d)}).catch(()=>{if(live)setFailed(true)})
+ apiFetch(path,{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as T;if(d[key]===undefined)throw Error();if(live)setValue(d)}).catch(()=>{if(live)setFailed(true)})
  return()=>{live=false}
  },[path])
  return {value,failed}
@@ -42,7 +42,7 @@ function Poster({film}:{film:FilmData}){
  return <span className="cover"><Film/>{film.poster&&<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} onError={e=>{e.currentTarget.hidden=true}} loading="lazy" alt="" src={film.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')}/>}</span>
 }
 function Members({films,me,onPick}:{films:FilmData[],me:number,onPick:(id:number)=>void}){
- const {value,failed}=useApi<{members:MemberRow[]}>('/api?members=1')
+ const {value,failed}=useApi<{members:MemberRow[]}>('/api?members=1','members')
  if(!value)return <p className="club-note" role="status">{failed?'讀取失敗，請切換分頁後再試':'讀取中…'}</p>
  return <><div className="bar"><h2>全部成員 <em>{value.members.length}</em></h2><span>依提名數排序</span></div>
  <div className="club">{value.members.map((m,i)=>{const picks=films.filter(f=>f.author===m.id)
@@ -54,7 +54,7 @@ function Members({films,me,onPick}:{films:FilmData[],me:number,onPick:(id:number
 const sections=['提名','評分','投票'] as const
 type Section=typeof sections[number]
 function MemberPage({id,films,section,onSection,onFilm}:{id:number,films:FilmData[],section:Section,onSection:(s:Section)=>void,onFilm:(f:FilmData)=>void}){
- const {value,failed}=useApi<Profile>('/api?member='+id)
+ const {value,failed}=useApi<Profile>('/api?member='+id,'nominations')
  if(!value)return <p role="status">{failed?'讀取失敗，請關閉後再試':'讀取中…'}</p>
  const rounds=[...new Set(value.votes.map(v=>v.round))].map(round=>value.votes.filter(v=>v.round===round))
  const counts={'提名':value.nominations.length,'評分':value.ratings.length,'投票':rounds.length}

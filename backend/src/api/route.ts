@@ -44,14 +44,34 @@ async function hookKey(){
 const discordSecret=()=>String((env as unknown as {DISCORD_WEBHOOK_URL?:string}).DISCORD_WEBHOOK_URL||'').trim()
 type DiscordResult={ok:boolean,status:number,code?:number,error?:string}
 const validDiscordURL=(url:string)=>/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url)
+const disabledHook='v2:disabled'
+async function savedDiscord(){return q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()}
+async function discordLinked(){
+ const h=await savedDiscord()
+ if(h?.payload===disabledHook)return false
+ return !!h?.payload||!!discordSecret()
+}
 async function discordURL():Promise<{url:string,source:string}>{
+ const h=await savedDiscord()
+ if(h?.payload===disabledHook)return {url:'',source:'已停用'}
  const configured=discordSecret()
- if(configured)return {url:configured,source:'Cloudflare Runtime Secret'}
- const h=await q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()
+ const preferred=h?.payload.startsWith('v2:')
+ if(configured&&!preferred)return {url:configured,source:'Cloudflare Runtime Secret'}
  if(!h)return {url:'',source:'未設定'}
- const bytes=unpack(h.payload)
+ const bytes=unpack(preferred?h.payload.slice(3):h.payload)
  const url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12))).trim()
  return {url,source:'網站儲存設定'}
+}
+async function verifyDiscordURL(url:string):Promise<string>{
+ const controller=new AbortController()
+ const timeout=setTimeout(()=>controller.abort(),10000)
+ try{
+  const res=await fetch(url,{method:'GET',redirect:'manual',signal:controller.signal,headers:{'User-Agent':'DiscordBot (https://barry0708.github.io/csslab-cinema/, 1.0)'}})
+  if(res.ok)return ''
+  const body=await res.json().catch(()=>({})) as {code?:number}
+  return res.status===404?'此 Webhook 已失效（HTTP 404，Discord '+(body.code||10015)+'），請從 Discord 重新複製有效網址。':'Discord 無法驗證 Webhook（HTTP '+res.status+(body.code?'，Discord '+body.code:'')+'）'
+ }catch{return 'Discord 連線失敗，尚未更改通知設定。'}
+ finally{clearTimeout(timeout)}
 }
 async function sendDiscord(embed:{title:string,description:string,url?:string,color:number}):Promise<DiscordResult>{
  let config:{url:string,source:string}
@@ -139,7 +159,7 @@ export async function GET(req:Request){
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
  q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
  q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
- return reply({me,googleOnly:googleEnabled(),linked:me.id===1&&(!!discordSecret()||!!await q('SELECT id FROM hooks WHERE id=?',1).first()),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
+ return reply({me,googleOnly:googleEnabled(),linked:me.id===1&&await discordLinked(),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
 }
 export async function POST(req:Request){
  await initialize()
@@ -225,12 +245,16 @@ export async function POST(req:Request){
  if(admin&&action==='discordTest')return testDiscord()
  if(admin&&action==='discord'){
  const url=val('hook',500)
- if(!url){await q('DELETE FROM hooks WHERE id=?',1).run();return reply({})}
- if(!/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url))return fail('請使用 Discord 頻道的完整 Webhook 網址')
- const iv=crypto.getRandomValues(new Uint8Array(12))
- const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await hookKey(),new TextEncoder().encode(url))
- await q('INSERT OR REPLACE INTO hooks VALUES(?,?)',1,btoa(String.fromCharCode(...iv,...new Uint8Array(ct)))).run()
- return reply({})
+ if(!url){await q('INSERT OR REPLACE INTO hooks VALUES(?,?)',1,disabledHook).run();return reply({})}
+ if(!validDiscordURL(url))return fail('請使用 Discord 頻道的完整 Webhook 網址')
+ const error=await verifyDiscordURL(url)
+ if(error)return fail(error)
+ try{
+  const iv=crypto.getRandomValues(new Uint8Array(12))
+  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await hookKey(),new TextEncoder().encode(url))
+  await q('INSERT OR REPLACE INTO hooks VALUES(?,?)',1,'v2:'+btoa(String.fromCharCode(...iv,...new Uint8Array(ct)))).run()
+  return reply({})
+ }catch{return fail('無法加密儲存 Webhook，請確認 NOTIFICATION_KEY。')}
  }
  if(action==='logout'){
  await q('DELETE FROM sessions WHERE token=?',await hash(cookie(req,'club'))).run()

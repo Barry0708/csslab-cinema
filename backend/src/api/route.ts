@@ -28,20 +28,10 @@ async function verify(password:string,stored:string){
  for(let i=0;i<stored.length;i++)diff|=stored.charCodeAt(i)^calculated.charCodeAt(i)
  return diff===0
 }
-async function gravatarHash(email?:string|null):Promise<string|null>{
- if(!email)return null
- const normalized=email.trim().toLowerCase()
- if(!normalized)return null
- const bytes=await crypto.subtle.digest('SHA-256',enc.encode(normalized))
- return Array.from(new Uint8Array(bytes)).map(b=>b.toString(16).padStart(2,'0')).join('')
-}
 async function member(req:Request){
  const key=cookie(req,'club')
  if(!key)return null
- const row=await q('SELECT m.id,'+displayName+' AS name,g.email AS account,m.gravatar_hash AS customAvatar FROM sessions s JOIN members m ON m.id=s.uid LEFT JOIN google_accounts g ON g.member=m.id WHERE s.token=? AND s.expires>? AND m.active=1'+(googleEnabled()?" AND g.sub IS NOT NULL AND s.name='google'":''),await hash(key),now()).first<{id:number,name:string,account:string|null,customAvatar:string|null}>()
- if(!row)return null
- const avatar=row.customAvatar||await gravatarHash(row.account)
- return {id:row.id,name:row.name,account:row.account,avatar,hasCustomAvatar:!!row.customAvatar}
+ return q('SELECT m.id,'+displayName+' AS name,g.email AS account FROM sessions s JOIN members m ON m.id=s.uid LEFT JOIN google_accounts g ON g.member=m.id WHERE s.token=? AND s.expires>? AND m.active=1'+(googleEnabled()?" AND g.sub IS NOT NULL AND s.name='google'":''),await hash(key),now()).first<{id:number,name:string,account:string|null}>()
 }
 export async function initialize(){ /* D1 migrations and private seed run at deployment. */ }
 const clock="strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -219,10 +209,9 @@ export async function GET(req:Request){
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
  q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
- q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name,CASE WHEN r.anonymous=1 THEN NULL ELSE m.gravatar_hash END AS customAvatar,CASE WHEN r.anonymous=1 THEN NULL ELSE g.email END AS _email FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
- const safeReviews=await Promise.all((reviews.results as Record<string,unknown>[]).map(async({_email,customAvatar,...r})=>({...r,avatar:r.anonymous?null:(typeof customAvatar==='string'&&customAvatar?customAvatar:await gravatarHash(typeof _email==='string'?_email:null))})))
+ q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
  const discord=me.id===1?await discordList():{channels:[]}
- return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:safeReviews})
+ return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
 }
 export async function POST(req:Request){
  await initialize()
@@ -336,17 +325,6 @@ export async function POST(req:Request){
   if(!nickname||/^google:/i.test(nickname)||/[\u0000-\u001f\u007f]/.test(nickname))return fail('請填寫有效的顯示名稱')
   const result=await q('UPDATE members SET name=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM members WHERE name=? COLLATE NOCASE AND id<>?)',nickname,me.id,nickname,me.id).run()
   return result.meta.changes?reply({}):fail('這個名稱已有人使用，請換一個')
- }
- if(action==='gravatar'){
-  const email=val('email',254).toLowerCase()
-  if(!email){
-   await q('UPDATE members SET gravatar_hash=NULL WHERE id=?',me.id).run()
-   return reply({avatar:await gravatarHash(me.account),hasCustomAvatar:false})
-  }
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return fail('請填寫有效的 Email 格式')
-  const avatar=await gravatarHash(email)
-  await q('UPDATE members SET gravatar_hash=? WHERE id=?',avatar,me.id).run()
-  return reply({avatar,hasCustomAvatar:true})
  }
  if(action==='review'){
  const score=b.score?Number(b.score)*2:null,body=val('body',3000),anonymous=b.anonymous==='on'||b.anonymous==='1'||(b.anonymous as unknown)===true?1:0

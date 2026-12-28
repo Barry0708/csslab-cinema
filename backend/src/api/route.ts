@@ -1,0 +1,227 @@
+import {searchMovies,lookup,chinese} from '../movies'
+import {env} from 'cloudflare:workers'
+import {hash,random,cookie} from '../session'
+export const dynamic='force-dynamic'
+const reply=(data:unknown,status=200,raw?:string)=>Response.json(data,{status,headers:{'Cache-Control':'private,no-store',...(raw===undefined?{}:{'X-Club-Session':raw})}})
+const fail=(error:string)=>reply({error},400)
+const q=(sql:string,...args:unknown[])=>env.DB!.prepare(sql).bind(...args)
+const now=()=>new Date().toISOString()
+const enc=new TextEncoder()
+export async function derive(password:string,salt=random(),iterations=600000):Promise<string>{
+ const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits'])
+ let bits
+ try{bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',iterations,salt:enc.encode(salt)},key,256)}
+ catch(e){if(iterations===600000)return derive(password,salt,100000);throw e}
+ return ['pbkdf2',iterations,salt,btoa(String.fromCharCode(...new Uint8Array(bits)))].join(':')
+}
+async function verify(password:string,stored:string){
+ const [,n,salt]=stored.split(':')
+ if(!salt)return false
+ const calculated=await derive(password,salt,Number(n))
+ let diff=calculated.length^stored.length
+ for(let i=0;i<stored.length;i++)diff|=stored.charCodeAt(i)^calculated.charCodeAt(i)
+ return diff===0
+}
+async function member(req:Request){
+ const key=cookie(req,'club')
+ if(!key)return null
+ return q('SELECT m.id,m.name,(length(m.secret)=43) AS legacy FROM sessions s JOIN members m ON m.id=s.uid WHERE s.token=? AND s.expires>? AND m.active=1',await hash(key),now()).first<{id:number,name:string}>()
+}
+export async function initialize(){ /* D1 migrations and private seed run at deployment. */ }
+const clock="strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+const eligible="(r.subset IS NULL OR p.id IN (SELECT value FROM json_each(r.subset))) AND (r.parent IS NULL OR p.id IN (SELECT film FROM choices WHERE film IN (SELECT id FROM pool WHERE removed=0 AND watched IS NULL) AND round=r.parent GROUP BY film HAVING count(*)=(SELECT max(n) FROM (SELECT count(*) n FROM choices WHERE film IN (SELECT id FROM pool WHERE removed=0 AND watched IS NULL) AND round=r.parent GROUP BY film))))"
+
+const unpack=(v:string)=>Uint8Array.from(atob(v),c=>c.charCodeAt(0))
+async function hookKey(){
+ return crypto.subtle.importKey('raw',unpack((env as unknown as {NOTIFICATION_KEY:string}).NOTIFICATION_KEY),'AES-GCM',false,['encrypt','decrypt'])
+}
+async function notify(id:number){
+ try{
+ const h=await q('SELECT payload FROM hooks WHERE id=?',1).first<{payload:string}>()
+ if(!h)return
+ const bytes=unpack(h.payload)
+ const url=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},await hookKey(),bytes.slice(12)))
+ const r=await q('SELECT r.*,p.title FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
+ if(!r)return
+ const content='🎬 CSSLAB電影會｜'+(r.parent||r.subset?'限定對決':'電影投票')+(r.status==='open'?'開始'+(r.deadline?' · 截止 <t:'+Math.floor(Date.parse(r.deadline)/1000)+':F>':''):r.status==='runoff'?'結束，最高票平手。限定對決開始，每人一票！':r.status==='tie'?'結束，平票待管理員決定':r.title?'結果公布 · 《'+r.title+'》':'結束，無人投票')+(r.screening?'\n觀影日期 '+r.screening+' '+(r.showtime||'時間待定')+'（台灣時間）':'')+'\n'+env.FRONTEND_URL
+ const resp=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{'Content-Type':'application/json'},body:JSON.stringify({content,allowed_mentions:{parse:[]}})})
+ if(!resp.ok)console.warn('Discord notification failed',resp.status)
+ }catch{console.warn('Discord notification failed')}
+}
+export async function settle(manual=0,extra=false){
+ const due=await q(`SELECT id FROM rounds WHERE status='open' AND subset IS ${extra?'NOT ':''}NULL AND (deadline<=${clock} OR id=?) LIMIT 1`,manual).first<{id:number}>()
+ if(!due)return false
+ const [result]=await env.DB!.batch([q(`WITH totals AS (SELECT film,count(*) n FROM choices WHERE film IN (SELECT id FROM pool WHERE removed=0 AND watched IS NULL) AND round=? GROUP BY film),
+ leaders AS (SELECT film FROM totals WHERE n=(SELECT max(n) FROM totals))
+ UPDATE rounds SET ended=CASE WHEN deadline<=${clock} THEN deadline ELSE ${clock} END,
+ status=CASE (SELECT count(*) FROM leaders) WHEN 0 THEN 'empty' WHEN 1 THEN 'closed' ELSE CASE WHEN parent IS NULL AND subset IS NULL THEN 'runoff' ELSE 'tie' END END,
+ winner=CASE WHEN (SELECT count(*) FROM leaders)=1 THEN (SELECT film FROM leaders LIMIT 1) END
+ WHERE id=? AND status='open' AND (deadline<=${clock} OR id=?)`,due.id,due.id,manual),
+ q("INSERT INTO rounds(status,started,parent,screening,showtime,subset) SELECT 'open',?,id,screening,showtime,subset FROM rounds WHERE id=? AND status='runoff' AND NOT EXISTS(SELECT 1 FROM rounds WHERE parent=?)",now(),due.id,due.id)])
+ if(result.meta.changes)await notify(due.id)
+ return !!result.meta.changes
+}
+export async function GET(req:Request){
+ await initialize()
+ const me=await member(req)
+ if(!me)return reply({me:null})
+ const params=new URL(req.url).searchParams
+ const term=params.get('search')?.trim().slice(0,100)
+ if(term)return reply({list:await searchMovies(term)})
+ const name=params.get('details')?.trim().slice(0,100)
+ if(name)return reply(await lookup(name,params.get('year')||'',params.get('link')||''))
+ const extra=params.get('extra')==='1'
+ const channel=extra?'IS NOT NULL':'IS NULL'
+ await Promise.all([settle(0,false),settle(0,true)])
+ if(params.has('voters')){
+ const rows=await q("SELECT m.name FROM choices b JOIN members m ON m.id=b.member JOIN rounds r ON b.round=r.id WHERE b.film=? AND ((r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film)) ORDER BY b.rowid",Number(params.get('voters'))||0).all<{name:string}>()
+ return reply({names:rows.results.map(x=>x.name)})
+ }
+ const [films,round,votes,users,reviews]=await env.DB!.batch([
+ q(`SELECT p.*,m.name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
+ q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
+ q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member FROM choices b JOIN rounds r ON b.round=r.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
+ q('SELECT id,name,active FROM members WHERE ?=1',me.id),q('SELECT r.*,m.name FROM reviews r JOIN members m ON m.id=r.member ORDER BY updated DESC')])
+ return reply({me,linked:me.id===1&&!!await q('SELECT id FROM hooks WHERE id=?',1).first(),films:films.results,round:round.results[0]||{},votes:votes.results,users:users.results,reviews:reviews.results})
+}
+export async function POST(req:Request){
+ await initialize()
+ if(req.headers.get('content-type')!=='application/json'||req.headers.get('origin')!==env.FRONTEND_ORIGIN)return fail('請從本站操作')
+ const b=await req.json() as Record<string,string>
+ const val=(key:string,len=100)=>typeof b[key]==='string'?b[key].trim().slice(0,len):''
+ const extra=Number(b.extra)===1
+ const action=b.action,name=val('name',24),time=Date.now(),id=Number(b.id)||0,round=Number(b.round)||0
+ const password=typeof b.password==='string'?b.password:''
+ if(['join','change'].includes(action)){
+ if(password.length>1024)return fail('密碼過長')
+ if(!password.trim())return fail('密碼不能留空或只有空白')
+ if(password!==b.confirm)return fail('兩次輸入的密碼不一致')
+ }
+ if(['login','change','join'].includes(action)){
+ const bucket='limit:'+await hash((req.headers.get('cf-connecting-ip')||name)+':'+Math.floor(time/300000))
+ await q('DELETE FROM passes WHERE expires<=?',time).run()
+ const result=await q('INSERT INTO passes(token,member,expires) VALUES(?,-1,?) ON CONFLICT(token) DO UPDATE SET member=member-1 RETURNING member',bucket,time+300000).first<{member:number}>()
+ if(result&&result.member< -25)return fail('嘗試次數過多，請五分鐘後再試')
+ }
+ if(action==='change'){
+ const current=await member(req)
+ const record=current&&await q('SELECT id,secret FROM members WHERE id=?',current.id).first<{id:number,secret:string}>()
+ if(!record)return fail('請重新登入')
+ if(!b.old||!await verify(b.old,record.secret))return fail('原密碼錯誤')
+ const key=await derive(password),raw=random(),uid=String(record.id)
+ const [changed]=await env.DB!.batch([
+ q('UPDATE members SET secret=? WHERE id=? AND secret=?',key,record.id,record.secret),
+ q('DELETE FROM sessions WHERE uid=? AND EXISTS(SELECT 1 FROM members WHERE secret=?)',uid,key),
+ q('DELETE FROM passes WHERE member=?',record.id),
+ q('INSERT INTO sessions SELECT ?,CAST(id AS TEXT),name,? FROM members WHERE secret=?',await hash(raw),new Date(time+86400000).toISOString(),key)])
+ return changed.meta.changes?reply({},200,raw):fail('帳號已更新，請重新登入')
+ }
+ if(action==='login'||action==='join'){
+ let user
+
+ if(action==='join'){
+ if(!name)return fail('請填寫帳號')
+ const key=await derive(password)
+ const added=await q('INSERT OR IGNORE INTO members(name,secret) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM members WHERE name=? COLLATE NOCASE) AND EXISTS(SELECT 1 FROM members WHERE id=1)',name,key,name).run()
+ if(!added.meta.changes)return fail('此帳號已有人使用，請改用登入或換一個帳號')
+ user=await q('SELECT id,name FROM members WHERE secret=?',key).first()
+ }else{
+ const rec=await q('SELECT id,name,secret FROM members WHERE name=? AND active=1',name).first<{id:number,name:string,secret:string}>()
+ if(!rec||!password||!await verify(password,rec.secret))return fail('帳號或密碼錯誤')
+ user=rec
+ }
+ if(!user)return fail('登入失敗，請再試一次')
+ const raw=random()
+ await env.DB!.batch([q('DELETE FROM sessions WHERE expires<?',now()),q('INSERT INTO sessions VALUES(?,?,?,?)',await hash(raw),String(user.id),user.name,new Date(time+86400000).toISOString())])
+ return reply({},200,raw)
+ }
+ const me=await member(req)
+ if(!me)return fail('請重新登入')
+ const admin=me.id===1
+ if(admin&&action==='discord'){
+ const url=val('hook',500)
+ if(!url){await q('DELETE FROM hooks WHERE id=?',1).run();return reply({})}
+ if(!/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w.-]{20,}$/.test(url))return fail('請使用 Discord 頻道的完整 Webhook 網址')
+ const iv=crypto.getRandomValues(new Uint8Array(12))
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},await hookKey(),new TextEncoder().encode(url))
+ await q('INSERT OR REPLACE INTO hooks VALUES(?,?)',1,btoa(String.fromCharCode(...iv,...new Uint8Array(ct)))).run()
+ return reply({})
+ }
+ if(action==='logout'){
+ await q('DELETE FROM sessions WHERE token=?',await hash(cookie(req,'club'))).run()
+ return reply({},200,'')
+ }
+ if(action==='review'){
+ const score=b.score?Number(b.score)*2:null,body=val('body',3000)
+ if(score!==null&&(!Number.isInteger(score)||score<1||score>10))return fail('請選擇 0.5 至 5 星')
+ if(!body&&!score)return fail('請給分或寫下心得')
+ const result=await q('INSERT INTO reviews(film,member,score,body,updated) SELECT id,?,?,?,? FROM pool WHERE id=? AND watched IS NOT NULL AND removed=0 ON CONFLICT(film,member) DO UPDATE SET score=excluded.score,body=excluded.body,updated=excluded.updated',me.id,score,body,now(),id).run()
+ return result.meta.changes?reply({}):fail('只能評論已看電影')
+ }
+ if(action==='erase'){
+ await q('DELETE FROM reviews WHERE film=? AND member=?',id,me.id).run()
+ return reply({})
+ }
+ if(['start','deadline','cast','cancel','watch'].includes(action))await settle(0,extra)
+ let sql
+ if(action==='add'||(action==='edit'&&admin)){
+ const title=val('title'),year=val('year',4),summary=val('summary',4000),poster=val('poster',600),link=val('link',600),trailer=val('trailer',600)
+ if(!title)return fail('請填寫片名')
+ if(trailer&&!/^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(trailer))return fail('請輸入 YouTube HTTPS 連結')
+ if(!/[一-鿿]/.test(title))return fail('請填寫中文片名')
+ const english=summary&&!/[一-鿿]/.test(summary)
+ const original=english?summary:val('original',4000)
+ const display=english?await chinese(summary):summary
+
+ const args=[title,year,val('director',200),display||original||'簡介待補',original,/^https:\/\/(?:[\w.-]+\.mzstatic\.com|images\.metahub\.space|image\.tmdb\.org|m\.media-amazon\.com)\//.test(poster)?poster:'',/^https:\/\/(?:(?:itunes|tv)\.apple\.com|www\.imdb\.com)\//.test(link)?link:'',trailer]
+ const dup='NOT EXISTS(SELECT 1 FROM pool WHERE lower(title)=lower(?) AND year=? AND removed=0 AND id<>?)'
+ sql=action==='add'?q('INSERT INTO pool(title,year,director,summary,original,poster,link,trailer,author) SELECT ?,?,?,?,?,?,?,?,? WHERE '+dup,...args,me.id,title,year,-1):q('UPDATE pool SET title=?,year=?,director=?,summary=?,original=?,poster=?,link=?,trailer=? WHERE id=? AND '+dup,...args,id,title,year,id)
+ }else if(action==='cast'){
+ if(!Array.isArray(b.ids)||b.ids.some((n:unknown)=>!Number.isSafeInteger(n)))return fail('選片無效')
+ const ids=JSON.stringify(b.ids)
+ const allowed="SELECT p.id FROM pool p WHERE removed=0 AND watched IS NULL AND p.id IN (SELECT value FROM json_each(?)) AND "+eligible
+ const guard="SELECT r.id FROM rounds r WHERE r.id=? AND status='open' AND (deadline IS NULL OR deadline>"+clock+") AND ((parent IS NULL AND subset IS NULL) OR ?<=1) AND (SELECT count(*) FROM ("+allowed+"))=?"
+ const args=[round,b.ids.length,ids,b.ids.length]
+ const [check]=await env.DB!.batch([q(guard,...args),q("DELETE FROM choices WHERE member=? AND round IN ("+guard+")",me.id,...args),q("INSERT INTO choices SELECT r.id,?,value FROM rounds r,json_each(?) WHERE r.id IN ("+guard+")",me.id,ids,...args)])
+ return check.results.length?reply({}):fail('投票已結束、選片已變更或超過單選限制')
+ }
+ else if(admin){
+ const day=val('screening',16),at=val('watchTime',8)
+ if(day&&(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day))return fail('日期無效')
+ if(at&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(at))return fail('時間無效')
+ const watched=day?day+'T'+(at||'12:00')+':00+08:00':now()
+ if(action==='redate'&&day)sql=q('UPDATE pool SET watched=?,watchTime=? WHERE id=? AND watched IS NOT NULL AND removed=0',watched,at||null,id)
+
+ if(action==='decide')sql=q("WITH totals AS (SELECT film,count(*) n FROM choices JOIN pool ON film=pool.id WHERE round=? AND removed=0 AND watched IS NULL GROUP BY film) UPDATE rounds SET winner=?,status='closed' WHERE id=? AND status='tie' AND ? IN (SELECT film FROM totals WHERE n=(SELECT max(n) FROM totals))",round,id,round,id)
+ if(action==='schedule')sql=q("UPDATE rounds SET screening=?,showtime=? WHERE id=? AND status='closed'",day||null,at||null,round)
+ const idle="NOT EXISTS(SELECT 1 FROM rounds WHERE subset IS "+(extra?'NOT ':'')+"NULL AND status IN ('open','tie','closed'))"
+ if(action==='start'||action==='deadline'){
+ const ids=Array.isArray(b.ids)?Array.from(new Set((b.ids as unknown[]).map(Number))):[]
+ if(extra&&action==='start'){
+ if(ids.length<2||ids.some(i=>!Number.isSafeInteger(i)))return fail('請選擇至少兩部電影')
+ const valid=await q('SELECT count(*) n FROM pool WHERE watched IS NULL AND removed=0 AND id IN (SELECT value FROM json_each(?))',JSON.stringify(ids)).first<{n:number}>()
+ if(valid?.n!==ids.length)return fail('片單已變更，請重新選擇')
+ }
+ const deadline=b.deadline?new Date(b.deadline):null
+ if(deadline&&(!Number.isFinite(deadline.getTime())||deadline.getTime()<=Date.now()))return fail('結束時間必須晚於現在')
+ const iso=deadline?.toISOString()||null
+ sql=action==='start'?q("INSERT INTO rounds(status,started,deadline,screening,showtime,subset) SELECT 'open',?,?,?,?,? WHERE "+idle+" AND EXISTS(SELECT 1 FROM pool WHERE removed=0 AND watched IS NULL)",now(),iso,day||null,at||null,extra?JSON.stringify(ids):null):
+ q(`UPDATE rounds SET deadline=?,showtime=CASE WHEN ? THEN ? ELSE showtime END,screening=CASE WHEN ? THEN ? ELSE screening END WHERE id=? AND status='open' AND (deadline IS NULL OR deadline>${clock})`,iso,Object.hasOwn(b,"watchTime")?1:0,at||null,Object.hasOwn(b,"screening")?1:0,day||null,round)
+ }
+ if(action==='close')return await settle(round,extra)?reply({}):fail('投票狀態已變更，請重新整理')
+ if(action==='cancel')sql=q("UPDATE rounds SET status='cancelled',winner=NULL,ended=? WHERE id=? AND status IN ('open','tie','closed')",now(),round)
+ if(action==='watch'){
+ const [r]=await env.DB!.batch([q("UPDATE pool SET watched=?,watchTime=? WHERE id=? AND removed=0 AND watched IS NULL AND EXISTS(SELECT 1 FROM rounds WHERE id=? AND winner=? AND status='closed')",watched,at||null,id,round,id),q("UPDATE rounds SET status='done' WHERE id=? AND status='closed' AND winner=?",round,id),q("UPDATE rounds SET status='done' WHERE status='closed' AND winner=? AND EXISTS (SELECT 1 FROM pool WHERE id=? AND watched IS NOT NULL)",id,id),q("UPDATE rounds SET status='cancelled' WHERE status='open' AND NOT EXISTS(SELECT 1 FROM pool p JOIN rounds r ON r.id=rounds.id WHERE p.removed=0 AND p.watched IS NULL AND "+eligible+")")])
+ return r.meta.changes?reply({}):fail('狀態已更新')
+ }
+ if(action==='remove'){
+ const [r]=await env.DB!.batch([q('UPDATE pool SET removed=1 WHERE id=? AND removed=0',id),q("UPDATE rounds SET status='cancelled' WHERE status='closed' AND winner=?",id),q("UPDATE rounds SET status='cancelled' WHERE status='open' AND NOT EXISTS(SELECT 1 FROM pool p JOIN rounds r ON r.id=rounds.id WHERE p.removed=0 AND p.watched IS NULL AND "+eligible+")")])
+ return r.meta.changes?reply({}):fail('電影已刪除')
+ }
+ if(action==='toggle')sql=q('UPDATE members SET active=1-active WHERE id=? AND id<>1',id)
+ }
+ if(!sql)return fail('沒有操作權限')
+ const result=await sql.run()
+ if(result.meta.changes&&(action==='start'||action==='decide'))await notify(action==='start'?Number(result.meta.last_row_id):round)
+ return result.meta.changes?reply({}):fail(action==='vote'?'投票已截止或你已經投過票':action==='add'||action==='edit'?'已有相同電影':'請確認票數、投票狀態或是否已投票')
+}

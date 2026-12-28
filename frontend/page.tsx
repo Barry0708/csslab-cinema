@@ -1,0 +1,198 @@
+'use client'
+import {useState,useEffect} from 'react'
+import {apiFetch} from './transport'
+import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2} from 'lucide-react'
+type FilmData={watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
+type User={id:number,name:string,active:number,legacy?:number}
+type Review={film:number,member:number,name:string,score:number|null,body:string}
+type Data={linked?:boolean,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,name:string,member:number}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
+const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
+function taipei(value?:string|null){
+ return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
+}
+const modes=[['login','登入',KeyRound],['join','註冊',UserRound]] as const
+function Voters({id,count,extra}:{id:number,count:number,extra:boolean}){
+ const [expanded,setExpanded]=useState(false),[message,setMessage]=useState('')
+ useEffect(()=>{
+ if(!expanded)return
+ let live=true
+ setMessage('讀取中…')
+ apiFetch('/api?voters='+id+'&extra='+Number(extra),{cache:'no-store'}).then(r=>r.json()).then(d=>{
+ const {names}=d as {names:string[]}
+ if(live)setMessage(names.join('、')||'尚無人投票')
+ }).catch(()=>{if(live)setMessage('讀取失敗，請重新展開')})
+ return()=>{live=false}
+ },[id,expanded,count,extra])
+ return <div className="voters"><button aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收合名單':'查看投票人'}（{count}）</button>{expanded&&<p>{message}</p>}</div>
+}
+export default function Home(){
+const [extra,Extra]=useState(false)
+const [selected,Select]=useState<number[]>([])
+
+const dateLabel=(day:string)=>new Intl.DateTimeFormat('zh-TW',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'short',timeZone:'Asia/Taipei'}).format(new Date(day))
+function video(url:string){
+ try{const u=new URL(url),v=u.searchParams.get('v')||u.pathname.split('/').pop()||''
+ return /^[a-zA-Z0-9_-]{11}$/.test(v)?v:''}catch{return ''}
+}
+const [data,D]=useState<Data>(blank),[history,H]=useState(false),[modal,M]=useState(''),[mode,L]=useState('login'),[error,E]=useState(''),[busy,B]=useState(false),[film,F]=useState<Partial<FilmData>>({}),[list,A]=useState<FilmData[]>([]),[query,Q]=useState(''),[rev,R]=useState(0)
+const {me,round,films,votes,users}=data,admin=me?.id===1,tie=!!round.parent&&round.status==='open',open=round.status==='open',closed=round.status==='closed',winner=films.find(f=>f.id===round.winner),people=(id:number)=>votes.filter(v=>v.film===id),mine=(id:number)=>people(id).some(v=>v.member===me?.id)
+const pending=round.status==='tie',single=extra||!!round.parent
+const pool=films.filter(f=>!f.watched).sort((a,b)=>people(b.id).length-people(a.id).length),shown=history?films.filter(f=>f.watched):extra&&!open&&!closed&&!pending?[]:(single||pending)?pool.filter(f=>f.eligible):pool
+const [draft,setDraft]=useState<{round:number,ids:number[]}|null>(null)
+const [sortBy,SetSortBy]=useState<"votes"|"mine">("votes")
+const ordered=history||sortBy==="votes"?shown:[...shown].sort((a,b)=>Number(mine(b.id))-Number(mine(a.id)))
+const saved=shown.filter(f=>mine(f.id)).map(f=>f.id)
+const ids=open&&draft?.round===round.id?draft.ids.filter(id=>shown.some(f=>f.id===id)):saved
+const dirty=ids.length!==saved.length||ids.some(id=>!saved.includes(id))
+const when=round.screening?dateLabel(round.screening)+' '+(round.showtime||'時間待定'):'日期待定'
+const top=pool.filter(f=>people(f.id).length&&people(f.id).length===people(pool[0].id).length)
+useEffect(()=>{let live=true
+async function reload(){try{const res=await apiFetch('/api?extra='+Number(extra),{cache:'no-store'});const d=await res.json() as Data;if(live){D(d.me?d:blank);if(!d.me&&me)M('')}}catch{if(live)E('無法更新，請重新整理')}}
+reload();const timer=setInterval(reload,10000);return()=>{live=false;clearInterval(timer)}},[rev,me?.id,extra])
+useEffect(()=>{
+ if(!open||!round.deadline)return
+ const delay=Date.parse(round.deadline)-Date.now()
+ if(delay<0||delay>2147483000)return
+ const timer=setTimeout(()=>R(v=>v+1),delay+250)
+ return()=>clearTimeout(timer)
+},[open,round.deadline])
+function show(m='',f:Partial<FilmData>={}){Select([]);M(m);F(f);E('');A([]);Q('')}
+const isSpecial=extra
+async function act(action:string,extra:object={}){
+ B(true);E('')
+ try{const res=await apiFetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,extra:Number(isSpecial),round:round.id,...extra})})
+ const d=await res.json() as {error:string,token:string,secret:string}
+ if(!res.ok){E(d.error);R(n=>n+1);return}
+ if(action==='logout')setDraft(null)
+ if(action==='logout'){D(blank);H(false);L('login')}
+ if(action==='cast'||action==='login'||action==='join'||action==='change'){
+ const check=await apiFetch('/api?extra='+Number(isSpecial),{cache:'no-store'})
+ const current=await check.json() as Data
+ if(!current.me){E('瀏覽器未保留登入狀態，請用 Safari 或 Chrome 直接開啟網站並允許 Cookie。');return}
+ D(current);setDraft(null)
+ }
+ show()
+ R(n=>n+1)
+ }catch{E('連線失敗，請再試一次')}finally{B(false)}
+}
+const [finding,Find]=useState(false),[retry,Retry]=useState(0)
+const own=data.reviews.find(r=>r.film===film.id&&r.member===me?.id)
+useEffect(()=>{
+ const term=query.trim()
+ A([]);E('');Find(false)
+ if(modal!=='提名電影'||!term)return
+ const ctrl=new AbortController()
+ Find(true)
+ const timer=setTimeout(async()=>{
+ try{
+ const response=await apiFetch('/api?search='+encodeURIComponent(term),{signal:ctrl.signal})
+ const result=await response.json() as {list:FilmData[]}
+ if(!ctrl.signal.aborted){A(result.list||[]);if(!result.list?.length)E('找不到相符的電影。可試其他中文譯名，或直接用片名提名。')}
+ }catch{if(!ctrl.signal.aborted)E('搜尋暫時無法使用，仍可直接提名。')}finally{if(!ctrl.signal.aborted)Find(false)}
+ },450)
+ return()=>{ctrl.abort();clearTimeout(timer)}
+},[query,modal,retry])
+async function choose(f:Partial<FilmData>){
+ show('查找電影資料',f);B(true)
+ try{
+ const p=new URLSearchParams({details:f.title||'',year:f.year||'',link:f.link||''})
+ const info=await (await apiFetch('/api?'+p)).json() as Partial<FilmData>
+ show('確認提名',{...f,original:f.original||info.original,director:info.director||f.director,year:f.year||info.year,poster:f.poster||info.poster,link:f.link||info.link,summary:f.summary&&/[一-鿿]/.test(f.summary)?f.summary:info.summary||f.summary,trailer:f.trailer||info.trailer})
+ }catch{show('確認提名',f)}finally{B(false)}
+}
+const newPassword=<><input type="password" required name="password" autoComplete="new-password" placeholder="新密碼" aria-label="新密碼"/><input type="password" required name="confirm" autoComplete="new-password" placeholder="再次輸入新密碼" aria-label="確認新密碼"/></>
+const login=<div className="login"><h2>進入放映室</h2><div className="modes">{modes.map(([key,label,Icon])=><button key={key} className={mode===key?'on':''} onClick={()=>{L(key);E('')}}><Icon size={18}/>{label}</button>)}</div>
+<p>{mode==='join'?'帳號會顯示在提名和投票名單中。':'請輸入帳號和密碼。'}</p>
+<form className="entry" key={mode} onSubmit={e=>{e.preventDefault();act(mode,Object.fromEntries(new FormData(e.currentTarget)))}}>
+<input required maxLength={24} autoCapitalize="none" autoComplete="username" name="name" placeholder="帳號" aria-label="帳號"/>
+{mode==='login'?<input required type="password" name="password" autoComplete="current-password" placeholder="密碼" aria-label="密碼"/>:newPassword}
+<button className="gold" disabled={busy}>{busy?'處理中…':mode==='join'?'註冊':'登入'}</button></form>
+{error&&<p role="alert">{error}</p>}</div>
+function tab(special:boolean,archive=false){
+ H(archive)
+ if(special!==extra){D(old=>({...blank,me:old.me,users:old.users,films:old.films}));Extra(special)}
+}
+return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div className="tabs"><button className={!history&&!extra?'active':''} onClick={()=>tab(false)}><Ticket/>電影投票</button><button className={extra?'active':''} onClick={()=>tab(true)}>限定對決</button><button className={history?'active':''} onClick={()=>tab(false,true)}><Popcorn/>已看片單</button></div>
+<button className="user" onClick={()=>me?show('我的帳號'):document.querySelector('input')?.focus()}><UserRound/>{me?.name||'登入'}</button></nav></header>
+<main><section><div className="intro"><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
+<h1>{history?'放映回顧':closed?'票選結果':pending?'平票待裁決':tie?'平票限定對決':extra?'限定對決':'這週看什麼？'}</h1>
+{!history&&(open||closed)&&round.screening&&<p className="screenDate">預定觀影　{when}（台灣時間）</p>}
+{!history&&(open||closed)&&<p>{closed?'《'+winner?.title+'》 · '+people(round.winner).length+' 票':(single?'每人限選一部':'可選多部')+'，按「送出投票」才計票。'}</p>}
+{!history&&open&&round.deadline&&<p className="due">截止時間　{taipei(round.deadline).replace('T',' ')}（台灣時間）</p>}
+
+{!history&&round.status==='empty'&&<p>無人投票，電影已保留在預選池。</p>}
+{me&&!history&&<div className="row"> {admin&&closed&&winner&&<button className="gold" onClick={()=>show('加入已看片單',winner)}>加入已看片單</button>}{!extra&&<button className="gold" onClick={()=>show('提名電影')}><Plus/>提名電影</button>}{admin&&<button onClick={()=>show('管理投票')}><Settings2/>{extra?(open||closed||pending?'管理對決':'發起限定對決'):'管理投票'}</button>}</div>}
+</div></section>
+{!me?login:<>
+{!history&&pending&&<div className="myfilms">對決平票，{admin?'請到管理投票選出勝片':'等待管理員選出勝片'}。</div>}
+{!history&&closed&&winner&&<article className="victory">
+<button onClick={()=>show('電影詳情',winner)}>{winner.poster?<img src={winner.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','600x600bb')} alt={winner.title}/>:<Film/>}</button>
+<div><b>本次勝出　·　{people(winner.id).length} 票</b><h2>{winner.title}</h2>
+<strong>預定放映　{when}</strong><p>投票結束　{taipei(round.ended).replace('T',' ')}　（台灣時間）</p>
+<Voters id={winner.id} extra={extra} count={people(winner.id).length}/></div></article>}
+<div className="bar"><h2>{history?'已看電影':tie||extra?'對決電影':'預選池'} <em>{shown.length}</em></h2>{history?<span>依觀看日期排序</span>:<select className="vote-sort" aria-label="電影排序" value={sortBy} onChange={e=>SetSortBy(e.target.value as "votes"|"mine")}><option value="votes">最高票優先</option><option value="mine">我已投票優先</option></select>}</div>
+{!history&&open&&<div className="ballot">
+ <div aria-live="polite"><b>已選 {ids.length} 部 · {dirty?'尚未送出':saved.length?'已投票':'請點海報'}</b>
+
+ {error&&<span role="alert">{error}</span>}</div>
+ <button type="button" className="gold" disabled={busy||!dirty} onClick={()=>act('cast',{ids})}>{busy?'處理中…':dirty&&!ids.length?'撤回投票':'送出投票'}</button>
+</div>}
+<div className="wall">{ordered.filter(f=>history||!closed||f.id!==winner?.id).map(f=>{
+ const canVote=!history&&open&&(!tie||!!f.eligible)
+ const chosen=!history&&ids.includes(f.id)
+ return <div key={f.id} className={'tile '+(chosen?'chosen':'')}>
+ <button className="cover" aria-label={(canVote?chosen?'取消選取':'選取':'查看詳情')+'：'+f.title} aria-pressed={canVote?chosen:undefined} disabled={canVote&&busy} onClick={()=>canVote?setDraft({round:round.id,ids:chosen?ids.filter(i=>i!==f.id):single?[f.id]:[...ids,f.id]}):show('電影詳情',f)}>
+ <Film/>{f.poster?<img loading="lazy" alt="" src={f.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')} onError={e=>{if(!e.currentTarget.dataset.retry){e.currentTarget.dataset.retry='1';e.currentTarget.src=f.poster}else e.currentTarget.hidden=true}}/>:null}
+ {chosen&&<i>✓</i>}</button>
+ <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&<b>{people(f.id).length} 票</b>}</button>
+ {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div></>}
+{me&&!modal&&(!open||history)&&error&&<p role="alert">{error}</p>}
+</main>
+{modal&&<div className="shade" onClick={e=>{if(e.target===e.currentTarget&&!busy)show()}}><div className={'dialog '+(modal==='電影詳情'?'wide':'')} role="dialog" aria-modal="true"><div className="bar"><h2>{modal}</h2><button aria-label="關閉" disabled={busy} onClick={()=>show()}><X/></button></div>
+{modal==='電影詳情'&&films.filter(f=>f.id===film.id).map(f=>{const reviews=data.reviews.filter(r=>r.film===f.id),rated=reviews.filter(r=>r.score),avg=rated.length?(rated.reduce((a,r)=>a+Number(r.score),0)/rated.length/2).toFixed(1):'',v=people(f.id),term=encodeURIComponent(f.title+' '+f.year)
+return <div className="info" key={f.id}>
+<div className="bar"><h3>{f.title} <span>{f.year}</span></h3> {history?<b>{avg?'★ '+avg+' / 5 · '+rated.length+' 人評分':'尚無評分'}</b>:<b>{closed&&winner?.id===f.id?'★ 勝出　':''}{v.length} 票</b>}</div>
+<p className="director">導演　{f.director||"待補"}</p><span>{history?'觀影時間　'+dateLabel(f.watched)+' '+(f.watchTime||''):f.name+' 提名'}</span>
+<details><summary>{f.summary}</summary><p>{f.summary}</p></details>
+{f.original&&f.original!==f.summary&&<details className="original"><summary>查看英文原文</summary><p lang="en">{f.original}</p></details>}
+{video(f.trailer)&&<iframe className="preview" title={f.title+' 預告'} src={'https://www.youtube-nocookie.com/embed/'+video(f.trailer)} allow="encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>}
+<div className="row"><a href={f.trailer||'https://www.youtube.com/results?search_query='+term+'+官方預告'} target="_blank" rel="noreferrer"><Play/>{f.trailer?'在 YouTube 開啟':'搜尋預告'}</a><a target="_blank" rel="noreferrer" href={f.link.includes('imdb.com/')?f.link:'https://www.imdb.com/find/?q='+term+'&s=tt'}>IMDb</a>{f.link.includes('apple.com/')&&<a target="_blank" rel="noreferrer" href={f.link}>Apple TV</a>}{admin&&<button onClick={()=>show('編輯電影',f)}>編輯</button>}</div>
+<div className="bar">{v.length?<Voters extra={extra} key={round.id+'-'+f.id} id={f.id} count={v.length}/>:!history&&<span>尚無人投票</span>}
+</div>
+ {history&&<div className="reviews"><div className="bar"><strong>觀影心得</strong><button className="gold" onClick={()=>show('評分與心得',f)}>{reviews.some(r=>r.member===me?.id)?'修改我的評論':'評分／寫心得'}</button></div>{reviews.map(r=><div key={r.member} className="review"><b>{r.name}</b> {r.score&&<span>★ {r.score/2}</span>}{r.body&&<p>{r.body}</p>}</div>)}</div>}
+{admin&&<div className="row tools">{history&&<button onClick={()=>show('修改觀影時間',f)}>修改觀影時間</button>}{closed&&winner?.id===f.id&&<button onClick={()=>show('加入已看片單',f)}>加入已看片單</button>}<button className="danger" disabled={busy} onClick={()=>{if(confirm('確定刪除《'+f.title+'》？電影會從一般投票與限定對決一併移除，其票數不再計入。'))act('remove',{id:f.id})}}>刪除電影</button></div>}
+</div>})}
+{(modal==='加入已看片單'||modal==='修改觀影時間')&&<form onSubmit={e=>{e.preventDefault();act(film.watched?'redate':'watch',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>
+<h3>{film.title}</h3><label>實際觀影日期<input required name="screening" type="date" defaultValue={film.watched?taipei(film.watched).slice(0,10):round.screening||taipei(new Date().toISOString()).slice(0,10)}/></label>
+<label>開始時間（台灣時間，選填）<input type="time" name="watchTime" defaultValue={film.watchTime||(!film.watched&&round.showtime)||''}/></label><button disabled={busy} className="gold">{film.watched?'儲存':'確認加入已看片單'}</button></form>}
+{modal==='我的帳號'&&<><p>{me?.name} · {admin?'最高管理員':'會員'}</p><button onClick={()=>show('設定密碼')}>{me?.legacy?'設定密碼':'修改密碼'}</button>{admin&&<><h3>會員管理</h3>{users.filter(u=>u.id!==1).map(u=><div className="bar" key={u.id}>{u.name}<button onClick={()=>act('toggle',{id:u.id})}>{u.active?'停用':'啟用'}</button></div>)}</>}<button onClick={()=>act('logout')}>登出</button></>}
+{modal==='設定密碼'&&<form className="passwordForm" onSubmit={e=>{e.preventDefault();act('change',Object.fromEntries(new FormData(e.currentTarget)))}}><p>儲存後，其他裝置會登出。</p>{!me?.legacy&&<input required name="old" type="password" autoComplete="current-password" placeholder="目前密碼" aria-label="目前密碼"/>}{newPassword}<button disabled={busy} className="gold">儲存密碼</button></form>}
+{modal==='管理投票'&&<>
+<details><summary>Discord 通知 · {data.linked?'已設定':'未設定'}</summary>
+<form onSubmit={e=>{e.preventDefault();act('discord',Object.fromEntries(new FormData(e.currentTarget)))}}><input required name="hook" autoComplete="off" type="password" placeholder="Discord 頻道 Webhook 網址"/><button disabled={busy}>儲存通知設定</button></form>{data.linked&&<button onClick={()=>act('discord',{hook:''})}>停用通知</button>}</details>
+{pending&&<><h3>平票裁決 · 請選出勝片</h3>{top.map(f=><button key={f.id} disabled={busy} onClick={()=>{if(confirm('確定由《'+f.title+'》勝出？'))act('decide',{id:f.id})}}>{f.title} · {people(f.id).length} 票</button>)}</>}
+{closed&&<form onSubmit={e=>{e.preventDefault();act('schedule',Object.fromEntries(new FormData(e.currentTarget)))}}><label>放映日期<input type="date" required name="screening" defaultValue={round.screening||''}/></label><label>放映時間（台灣時間）<input type="time" name="watchTime" defaultValue={round.showtime||''}/></label><button>更新放映時間</button></form>}
+{!closed&&!pending&&<form key={String(round.id)+round.deadline} className="deadline" onSubmit={e=>{
+ e.preventDefault()
+ const date=String(new FormData(e.currentTarget).get('end')||'')
+ act(open?'deadline':'start',{ids:selected,watchTime:new FormData(e.currentTarget).get('watchTime'),screening:String(new FormData(e.currentTarget).get('screening')||''),deadline:date?date+':00+08:00':null})
+}}>
+{extra&&!open&&<div className="picks"><b>選擇參賽電影 · 已選 {selected.length} 部</b><p>至少選兩部，開票後片單固定。每人限投一部。</p>{pool.map(f=><label key={f.id}><input type="checkbox" checked={selected.includes(f.id)} onChange={e=>Select(e.target.checked?[...selected,f.id]:selected.filter(i=>i!==f.id))}/>{f.title}（{f.year}）</label>)}</div>}
+<label>預定觀影日期<input type="date" name="screening" defaultValue={open?round.screening||'':''}/></label><label>放映時間（台灣時間）<input type="time" name="watchTime" defaultValue={open?round.showtime||'':''}/></label><label>投票結束時間（台灣時間）<input type="datetime-local" name="end" defaultValue={open?taipei(round.deadline):''}/></label>
+<p>結束時間留空可手動結票。{extra||tie?'對決平票由管理員裁決。':'平票自動開啟限定對決，預設手動結票。'}</p>
+<button className="gold" disabled={!pool.length||busy||(extra&&!open&&selected.length<2)}>{open?'更新日期與截止時間':extra?'開始限定對決':'發起投票'}</button>
+{open&&round.deadline&&<button type="button" disabled={busy} onClick={()=>act('deadline',{deadline:null})}>取消時間限制</button>}
+{!pool.length&&<p>請先提名至少一部電影。</p>}</form>}
+{open?<>{top.length?<button disabled={busy} onClick={()=>act('close')}>{top.length>1?(single?'結票並進入裁決':'現在結票，開始限定對決'):'現在結票 · '+top[0].title}</button>:<p>尚無人投票。</p>}</>:closed?<><h3>{winner?.title}</h3><p>確認看完後將移出預選池，並保留本輪投票人。</p><button className="gold" onClick={()=>show('加入已看片單',winner)}>已看完，移到已看片單</button></>:null}
+{(open||pending||closed)&&<button onClick={()=>{if(confirm('確定取消本輪？所有電影都會留在預選池。'))act('cancel')}}>取消本輪</button>}</>}
+
+{modal==='評分與心得'&&<form className="reviewForm" onSubmit={e=>{e.preventDefault();act('review',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>
+<h3>{film.title}</h3><label>我的評分<select name="score" defaultValue={own?.score?own.score/2:''}><option value="">不評分</option>{Array.from({length:10},(_,i)=><option key={i} value={5-i/2}>★ {5-i/2} / 5</option>)}</select></label>
+<label>心得（會員可見）<textarea name="body" rows={6} maxLength={3000} defaultValue={own?.body} placeholder="看完這部電影，最讓你印象深刻的是什麼？"/></label>
+<button className="gold" disabled={busy}>儲存</button>{own&&<button type="button" onClick={()=>{if(confirm('刪除自己的評分與心得？'))act('erase',{id:film.id})}}>刪除我的評論</button>}</form>}
+{modal==='查找電影資料'&&<p>正在查找《{film.title}》的簡介與預告…</p>}
+{modal==='提名電影'&&<><form className="row" onSubmit={e=>{e.preventDefault();Retry(v=>v+1)}}><input autoFocus aria-label="搜尋電影" value={query} placeholder="輸入中文片名" maxLength={100} onChange={e=>Q(e.target.value)}/><button disabled={!query.trim()}><Search/>搜尋</button></form>{finding&&<p>正在搜尋…</p>}{list.map((f,i)=><button className="result" key={i} onClick={()=>choose(f)}>{f.poster&&<img src={f.poster} alt=""/>}<div>{f.title}　{f.year}<span>{f.summary||"簡介待補"}</span></div></button>)}{/[一-鿿]/.test(query)&&<button onClick={()=>choose({title:query.trim()})}>直接提名《{query.trim()}》</button>}</>}
+{(modal==='確認提名'||modal==='編輯電影')&&<form onSubmit={e=>{e.preventDefault();act(film.id?'edit':'add',{...film,...Object.fromEntries(new FormData(e.currentTarget))})}}>
+<label>片名<input required name="title" maxLength={100} defaultValue={film.title}/></label><label>導演<input name="director" maxLength={200} placeholder="可手動補上導演" defaultValue={film.director}/></label><label>年份<input name="year" pattern="[0-9]{4}" defaultValue={film.year}/></label><label>簡介<textarea rows={5} name="summary" maxLength={4000} defaultValue={film.summary}/></label><a href={film.trailer||'https://www.youtube.com/results?search_query='+encodeURIComponent((film.title||'')+' '+(film.year||'')+' 官方預告')} target="_blank" rel="noreferrer"><Play/>{film.trailer?'預覽找到的預告':'在 YouTube 搜尋預告'}</a><label>預告網址（選填，留空提供 YouTube 搜尋）<input name="trailer" type="url" defaultValue={film.trailer}/></label>
+<button className="gold" disabled={busy}>儲存</button></form>}
+{error&&<p role="alert">{error}</p>}</div></div>}</>}

@@ -1,0 +1,14 @@
+name = "csslab-cinema-api"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+[vars]
+FRONTEND_ORIGIN = "https://barry0708.github.io"
+FRONTEND_URL = "https://barry0708.github.io/csslab-cinema/"
+[triggers]
+crons = ["* * * * *"]
+[[d1_databases]]
+binding = "DB"
+database_name = "csslab-cinema"
+database_id = "REPLACE_WITH_D1_ID"
+migrations_dir = "migrations"

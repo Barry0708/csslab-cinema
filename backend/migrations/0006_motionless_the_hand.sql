@@ -1,0 +1,1 @@
+ALTER TABLE `pool` ADD `original` text;

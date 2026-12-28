@@ -155,7 +155,7 @@ function tab(special:boolean,archive=false){
 }
 return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div className="tabs"><button className={!history&&!extra?'active':''} onClick={()=>tab(false)}><Ticket/>電影投票</button><button className={extra?'active':''} onClick={()=>tab(true)}>限定對決</button><button className={history?'active':''} onClick={()=>tab(false,true)}><Popcorn/>已看片單</button><TabLine at={view}/></div>
 <button className="user" onClick={()=>me?show('我的帳號'):document.querySelector('.login')?.scrollIntoView({behavior:'smooth',block:'center'})}><UserRound/>{me?.name||'登入'}</button></nav></header>
- <main className={!history&&(extra||tie||pending)?'duel-page':''}><section className={!history&&(extra||tie||pending)?'duel-hero':''}><div className="scene" aria-hidden="true"/>{!history&&(extra||tie||pending)&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':(i%2?90+(i*7)%10:(i*7)%10)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro" key={view} style={{'--way':way} as React.CSSProperties}><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
+ <main className={!history&&(extra||tie||pending)?'duel-page':''}>{!history&&(extra||tie||pending)&&<div className="duel-atmosphere" aria-hidden="true">{Array.from({length:40},(_,i)=><i key={i} style={{'--x':(i%2?84+(i*7)%16:(i*7)%16)+'%','--delay':(-i*.73)+'s','--duration':(3.8+(i%7)*.51)+'s','--sz':(1.5+i%4)+'px','--drift':(i%2?-1:1)*(24+(i%5)*11)+'px'} as React.CSSProperties}/>)}</div>}<section className={!history&&(extra||tie||pending)?'duel-hero':''}><div className="scene" aria-hidden="true"/>{!history&&(extra||tie||pending)&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':(i%2?90+(i*7)%10:(i*7)%10)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro" key={view} style={{'--way':way} as React.CSSProperties}><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
 <Headline text={history?'放映回顧':closed?'票選結果':pending?'平票待裁決':tie?'平票對決':extra?'限定對決':'這週看什麼？'}/>
 {!history&&(open||closed)&&round.screening&&<p className="screenDate">預定觀影　{when}（台灣時間）</p>}
 {!history&&(open||closed)&&<p>{closed?'《'+winner?.title+'》 · '+people(round.winner).length+' 票':(single?'每人限選一部':'可選多部')+'，按「送出投票」才計票。'}</p>}
@@ -171,14 +171,14 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
 <div><b>本次勝出　·　{people(winner.id).length} 票</b><h2>{winner.title}</h2>
 <strong>預定放映　{when}</strong><p>投票結束　{taipei(round.ended).replace('T',' ')}　（台灣時間）</p>
 <Voters id={winner.id} extra={extra} count={people(winner.id).length}/></div></article>}
-<div className="bar"><h2>{history?'已看電影':tie||extra?'對決電影':'預選池'} <em>{shown.length}</em></h2>{history?<span>依觀看日期排序</span>:<select className="vote-sort" aria-label="電影排序" value={sortBy} onChange={e=>SetSortBy(e.target.value as "votes"|"mine")}><option value="votes">最高票優先</option><option value="mine">我已投票優先</option></select>}</div>
+{!(extra&&!open&&!closed&&!pending)&&<div className="bar"><h2>{history?'已看電影':tie||extra?'對決電影':'預選池'} <em>{shown.length}</em></h2>{history?<span>依觀看日期排序</span>:<select className="vote-sort" aria-label="電影排序" value={sortBy} onChange={e=>SetSortBy(e.target.value as "votes"|"mine")}><option value="votes">最高票優先</option><option value="mine">我已投票優先</option></select>}</div>}
 {!history&&open&&<div className="ballot">
  <div aria-live="polite"><b>已選 {ids.length} 部 · {dirty?'尚未送出':saved.length?'已投票':'請點海報'}</b>
 
  {error&&<span role="alert">{error}</span>}</div>
  <button type="button" className="gold" disabled={busy||!dirty} onClick={()=>act('cast',{ids})}>{busy?'處理中…':dirty&&!ids.length?'撤回投票':'送出投票'}</button>
 </div>}
- <div key={view} ref={wall} className={'wall '+(!history&&(extra||tie||pending)?'duel-wall':'')}>{ordered.filter(f=>history||!closed||f.id!==winner?.id).map(f=>{
+ {!(extra&&!open&&!closed&&!pending)&&<div key={view} ref={wall} className={'wall '+(!history&&(extra||tie||pending)?'duel-wall':'')}>{ordered.filter(f=>history||!closed||f.id!==winner?.id).map(f=>{
  const canVote=!history&&open&&(!tie||!!f.eligible)
  const chosen=!history&&ids.includes(f.id)
  return <div key={f.id} data-id={f.id} className={'tile '+(chosen?'chosen':'')}>
@@ -186,7 +186,7 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
  <Film/>{f.poster?<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} loading="lazy" alt="" src={f.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')} onError={e=>{if(!e.currentTarget.dataset.retry){e.currentTarget.dataset.retry='1';e.currentTarget.src=f.poster}else e.currentTarget.hidden=true}}/>:null}
  <i aria-hidden="true">✓</i></button>
  <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&(open||closed||pending)&&<Count n={people(f.id).length}/>}</button>
- {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div></>}
+ {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div>}</>}
 {me&&!modal&&(!open||history)&&error&&<p role="alert">{error}</p>}
 </main>
 {modal&&<div className={'shade '+(leaving?'leaving':'')} inert={leaving} onClick={e=>{if(e.target===e.currentTarget&&!busy)show()}}><div key={modal} ref={grow} className={'dialog '+(modal==='電影詳情'?'wide':'')} role="dialog" aria-modal="true"><div className="bar"><h2>{modal}</h2><button aria-label="關閉" disabled={busy} onClick={()=>show()}><X/></button></div>

@@ -44,3 +44,17 @@ button,a{transition:background-color .2s,border-color .2s,color .2s,filter .2s,o
 @keyframes spark-drift{0%{transform:translateY(24px);opacity:0}25%{opacity:.9}70%{opacity:.6}100%{transform:translateY(-70px);opacity:0}}.duel-wall:after{animation-name:spark-drift}
 @media(prefers-reduced-motion:reduce){*,:before,:after{animation:none!important;transition:none!important}}
 html,body{overflow-x:clip}html:has(.shade){overflow:hidden}body:has(.shade){overflow:clip}
+
+/* Page-wide duel atmosphere, independent of the movie list. */
+.duel-page{min-height:calc(100svh - 81px)}
+.duel-page:before{background:radial-gradient(ellipse at -8% 64%,#a72210a6,transparent 39%),radial-gradient(ellipse at 108% 60%,#c34b1491,transparent 40%),radial-gradient(ellipse at 50% 108%,#7a160f69,transparent 52%);animation:arena-heat 4.2s ease-in-out infinite alternate}
+.duel-atmosphere{position:fixed;inset:0;overflow:hidden;isolation:isolate;pointer-events:none;z-index:-1}
+.duel-atmosphere:before,.duel-atmosphere:after{content:"";position:absolute;inset:0;pointer-events:none}
+.duel-atmosphere:before{background:linear-gradient(116deg,transparent 9%,#f149242c 13%,transparent 17%,transparent 83%,#f7642929 87%,transparent 91%),linear-gradient(64deg,transparent 3%,#ffb25435 6%,transparent 9%,transparent 91%,#ffb25435 94%,transparent 97%);animation:arena-rays 5.4s ease-in-out infinite alternate}
+.duel-atmosphere:after{background:radial-gradient(ellipse at 0% 95%,#ff481c4d,transparent 23%),radial-gradient(ellipse at 100% 95%,#ff932b40,transparent 24%);animation:arena-heat 3.1s ease-in-out infinite alternate}
+.duel-atmosphere i{position:absolute;left:var(--x);bottom:-8vh;width:var(--sz);height:calc(var(--sz)*2.1);border-radius:60%;background:#ffe0a0;box-shadow:0 0 8px 2px #ff6d25,0 0 18px #e83e15;opacity:0;animation:arena-ember var(--duration) var(--delay) linear infinite;will-change:transform,opacity}
+@keyframes arena-heat{0%{opacity:.5}100%{opacity:1}}
+@keyframes arena-rays{0%{transform:scale(1) translateY(3%);opacity:.35}100%{transform:scale(1.08) translateY(-3%);opacity:.85}}
+@keyframes arena-ember{0%{transform:translate(0,0) rotate(22deg) scale(.6);opacity:0}14%{opacity:.9}60%{opacity:.75}100%{transform:translate(var(--drift),-116vh) rotate(-18deg) scale(.24);opacity:0}}
+@media(max-width:760px){.duel-page{min-height:calc(100svh - 120px)}.duel-atmosphere i:nth-child(n+25){display:none}.duel-atmosphere:before{opacity:.4}}
+@media(prefers-reduced-motion:reduce){.duel-page:before,.duel-atmosphere:before,.duel-atmosphere:after{animation:none;opacity:.65}.duel-atmosphere i{display:none}}

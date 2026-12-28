@@ -20,10 +20,10 @@ function Avatar({hash,name,size=28}:{hash?:string|null,name?:string,size?:number
  return <img src={`https://gravatar.com/avatar/${hash}?s=${size*2}&d=identicon`} width={size} height={size} alt={name||'avatar'} loading="lazy" referrerPolicy="no-referrer" style={{borderRadius:'50%',objectFit:'cover',flexShrink:0}}/>
 }
 function VoteFaces({votes,onMore}:{votes:{name?:string,avatar?:string|null}[],onMore:()=>void}){
- const ref=useRef<HTMLDivElement>(null),[capacity,setCapacity]=useState(1)
+ const ref=useRef<HTMLButtonElement>(null),[capacity,setCapacity]=useState(1)
  useEffect(()=>{const el=ref.current;if(!el)return;const resize=()=>setCapacity(Math.max(1,Math.min(7,Math.floor((el.clientWidth+4)/32))));resize();const observer=new ResizeObserver(resize);observer.observe(el);return()=>observer.disconnect()},[])
  const visible=votes.length>capacity?capacity-1:capacity
- return <div ref={ref} style={{display:'flex',gap:4,alignItems:'center',minWidth:0,height:28,marginTop:6}}>{votes.slice(0,visible).map((v,i)=><span key={i} title={v.name||'投票者'} style={{display:'inline-flex',flexShrink:0}}><Avatar hash={v.avatar} name={v.name}/></span>)}{votes.length>capacity&&<button type="button" title={votes.map(v=>v.name||'投票者').join('、')} aria-label="查看完整投票者名單" onClick={onMore} style={{width:28,height:28,padding:0,borderRadius:'50%',fontSize:11,flexShrink:0}}>+{votes.length-visible}</button>}</div>
+ return <button type="button" aria-label="查看投票者名單" disabled={!votes.length} onClick={onMore} ref={ref} style={{width:'100%',padding:0,border:0,background:'transparent',cursor:votes.length?'pointer':'default',display:'flex',gap:4,alignItems:'center',minWidth:0,height:28,marginTop:6}}>{votes.slice(0,visible).map((v,i)=><span key={i} title={v.name||'投票者'} style={{display:'inline-flex',flexShrink:0}}><Avatar hash={v.avatar} name={v.name}/></span>)}{votes.length>capacity&&<span style={{width:28,height:28,borderRadius:'50%',fontSize:11,flexShrink:0,display:'grid',placeItems:'center',background:'rgba(255,255,255,.12)'}}>+{votes.length-visible}</span>}</button>
 }
 function Voters({id,count,extra}:{id:number,count:number,extra:boolean}){
  const [expanded,setExpanded]=useState(false),[message,setMessage]=useState('')
@@ -191,7 +191,7 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
 <button onClick={()=>show('電影詳情',winner)}>{winner.poster?<img src={winner.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','600x600bb')} alt={winner.title}/>:<Film/>}</button>
 <div><b>本次勝出　·　{people(winner.id).length} 票</b><h2>{winner.title}</h2>
 <strong>預定放映　{when}</strong><p>投票結束　{taipei(round.ended).replace('T',' ')}　（台灣時間）</p>
-<Voters id={winner.id} extra={extra} count={people(winner.id).length}/></div></article>}
+<VoteFaces votes={people(winner.id)} onMore={()=>show('投票者名單',winner)}/></div></article>}
 {!(extra&&!open&&!closed&&!pending)&&<div className="bar"><h2>{history?'已看電影':tie||extra?'對決電影':'預選池'} <em>{shown.length}</em></h2>{history?<span>依觀看日期排序</span>:<select className="vote-sort" aria-label="電影排序" value={sortBy} onChange={e=>SetSortBy(e.target.value as "votes"|"mine")}><option value="votes">最高票優先</option><option value="mine">我已投票優先</option></select>}</div>}
 {!history&&open&&<div className="ballot">
  <div aria-live="polite"><b>已選 {ids.length} 部 · {dirty?'尚未送出':saved.length?'已投票':'請點海報'}</b>
@@ -207,11 +207,12 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
  <Film/>{f.poster?<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} loading="lazy" alt="" src={f.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')} onError={e=>{if(!e.currentTarget.dataset.retry){e.currentTarget.dataset.retry='1';e.currentTarget.src=f.poster}else e.currentTarget.hidden=true}}/>:null}
  <i aria-hidden="true">✓</i></button>
  <button className="caption" onClick={()=>show('電影詳情',f)} aria-label={'查看詳情：'+f.title}><strong>{f.title}</strong>{!history&&(open||closed||pending)&&<Count n={people(f.id).length}/>}</button>
- {!history&&(open||closed||pending)&&<VoteFaces votes={people(f.id)} onMore={()=>show('電影詳情',f)}/>}
+ {!history&&(open||closed||pending)&&<VoteFaces votes={people(f.id)} onMore={()=>show('投票者名單',f)}/>}
  {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div>}</>}
 {me&&!modal&&(!open||history)&&error&&<p role="alert">{error}</p>}
 </main>
 {modal&&<div className={'shade '+(leaving?'leaving':'')} inert={leaving} onClick={e=>{if(e.target===e.currentTarget&&!busy)show()}}><div key={modal} ref={grow} className={'dialog '+(modal==='電影詳情'?'wide':'')} role="dialog" aria-modal="true"><div className="bar"><h2>{modal}</h2><button aria-label="關閉" disabled={busy} onClick={()=>show()}><X/></button></div>
+{modal==='投票者名單'&&<div style={{maxHeight:'55vh',overflowY:'auto'}}><h3>{film.title} · {people(Number(film.id)).length} 票</h3>{people(Number(film.id)).map((v,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:12,padding:'10px 0',borderBottom:'1px solid rgba(255,255,255,.09)'}}><Avatar hash={v.avatar} name={v.name} size={36}/><span>{v.name||'投票者'}</span></div>)}</div>}
 {modal==='電影詳情'&&films.filter(f=>f.id===film.id).map(f=>{const reviews=data.reviews.filter(r=>r.film===f.id),rated=reviews.filter(r=>r.score),avg=rated.length?(rated.reduce((a,r)=>a+Number(r.score),0)/rated.length/2).toFixed(1):'',v=people(f.id),term=encodeURIComponent(f.title+' '+f.year)
 return <div className="info" key={f.id}>
 <div className="bar"><h3>{f.title} <span>{f.year}</span></h3> {history?<b>{avg?'★ '+avg+' / 5 · '+rated.length+' 人評分':'尚無評分'}</b>:<b>{closed&&winner?.id===f.id?'★ 勝出　':''}{v.length} 票</b>}</div>
@@ -220,8 +221,7 @@ return <div className="info" key={f.id}>
 {f.original&&f.original!==f.summary&&<details className="original"><summary>查看英文原文</summary><p lang="en">{f.original}</p></details>}
 {video(f.trailer)&&<iframe className="preview" title={f.title+' 預告'} src={'https://www.youtube-nocookie.com/embed/'+video(f.trailer)} allow="encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>}
 <div className="row"><a href={f.trailer||'https://www.youtube.com/results?search_query='+term+'+官方預告'} target="_blank" rel="noreferrer"><Play/>{f.trailer?'在 YouTube 開啟':'搜尋預告'}</a><a target="_blank" rel="noreferrer" href={f.link.includes('imdb.com/')?f.link:'https://www.imdb.com/find/?q='+term+'&s=tt'}>IMDb</a>{f.link.includes('apple.com/')&&<a target="_blank" rel="noreferrer" href={f.link}>Apple TV</a>}{admin&&<button onClick={()=>show('編輯電影',f)}>編輯</button>}</div>
-<div className="bar">{v.length?<Voters extra={extra} key={round.id+'-'+f.id} id={f.id} count={v.length}/>:!history&&<span>尚無人投票</span>}
-</div>
+
  {history&&<div className="reviews"><div className="bar"><strong>觀影心得</strong><button className="gold" onClick={()=>show('評分與心得',f)}>{reviews.some(r=>r.member===me?.id)?'修改我的評論':'評分／寫心得'}</button></div>{reviews.map((r,i)=><div key={r.member??'anonymous-'+i} className="review"><div style={{display:'flex',alignItems:'center',gap:8}}>{r.anonymous!==1&&<Avatar hash={r.avatar} name={r.name} size={24}/>}<b>{r.name}{r.anonymous===1&&r.member===me?.id?'（你）':''}</b> {r.score&&<span>★ {r.score/2}</span>}</div>{r.body&&<p>{r.body}</p>}</div>)}</div>}
 {admin&&<div className="row tools">{history&&<button onClick={()=>show('修改觀影時間',f)}>修改觀影時間</button>}{closed&&winner?.id===f.id&&<button onClick={()=>show('加入已看片單',f)}>加入已看片單</button>}<button className="danger" disabled={busy} onClick={()=>{if(confirm('確定刪除《'+f.title+'》？電影會從一般投票與限定對決一併移除，其票數不再計入。'))act('remove',{id:f.id})}}>刪除電影</button></div>}
 </div>})}

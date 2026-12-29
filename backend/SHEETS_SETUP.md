@@ -11,8 +11,8 @@ database for rollback. Do not activate the flag on an empty spreadsheet.
 
 ## 1. Prepare the private spreadsheet
 
-Use the **CSSLAB Cinema data** Google Sheet created for the owner account
-`P76154812@gs.ncku.edu.tw`. It has exactly these tabs and headers:
+Use the **CSSLAB Cinema data** Google Sheet created in the owner's Drive.
+It has exactly these tabs and headers:
 
 | Tab | Row 1 | Initial content |
 | --- | --- | --- |

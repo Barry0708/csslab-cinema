@@ -102,3 +102,16 @@ html,body{overflow-x:clip}html:has(.shade){overflow:hidden}body:has(.shade){over
 .reviews .review{padding:14px 16px;margin-top:10px;background:#1d130e;border:1px solid #37261c;border-radius:12px}.review .by{display:flex;align-items:center;gap:8px}.review .by>span:last-child:not(:first-child){margin-left:auto;flex:none;font-size:14px;color:#bcb9b9}.review p{margin:10px 0 0;line-height:1.75}
 .reviewForm fieldset{min-width:0;margin:16px 0 0;padding:4px 16px 16px;border:1px solid #49392e;border-radius:12px}.reviewForm legend{padding:0 8px;margin-left:-8px;color:#ffab62;font-weight:700}.reviewForm .anonymous-choice{margin-top:16px}
 @media(max-width:650px){.score{grid-template-columns:1fr;gap:12px}}
+/* Replies and reactions under a review. */
+.feedback{margin-top:12px}.chips{display:flex;flex-wrap:wrap;gap:6px}
+.dialog .feedback button{margin:0;width:auto}
+.dialog .feedback .chip{min-height:36px;padding:4px 12px;gap:6px;border-radius:20px;font-size:14px;background:#1d130e;border-color:#482b1b;color:#ead9cd}
+.chip i{font-style:normal;font-size:16px;line-height:1}.chip svg{width:17px;height:17px}.chip b{font-size:14px}
+.dialog .feedback .chip[aria-pressed=true]{background:#4a2a15;border-color:#ffab62;color:#ffd1aa}
+.picker{margin-top:8px;animation:rise .26s cubic-bezier(.2,.8,.2,1) backwards}
+.replies{margin-top:12px;padding-left:12px;border-left:2px solid #482b1b;display:grid;gap:10px;justify-items:start}
+.reply{display:flex;gap:9px;align-items:flex-start;width:100%}.reply>div{flex:1;min-width:0}
+.line{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;font-size:14px}.line em{font-size:12px;padding:0 8px;font-style:normal}.line time{font-size:13px;color:#a9a1a0}.line small{letter-spacing:0}.line small:before{display:none}.line .name-link{padding:0}
+.review .reply p{margin:2px 0 0;font-size:15px}
+.dialog .feedback .fold{background:none;border:0;padding:4px 0;font-size:13px;color:#ffab62}
+.feedback form.row{margin-top:12px;align-items:flex-end}.feedback textarea{flex:1;resize:vertical}.dialog .feedback form .gold{flex:none;min-height:46px;white-space:nowrap}

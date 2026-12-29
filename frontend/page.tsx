@@ -2,18 +2,19 @@
 import {useState,useEffect,useRef} from 'react'
 import {calm,useFlip,TabLine,Count,Headline,sparks,hop,grow} from './motion'
 import {apiFetch} from './transport'
+import {Feedback,type Reaction,type Reply} from './feedback'
 import {translateToZhTw,hasChinese} from './translation'
 import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2,UsersRound,ArrowLeft} from 'lucide-react'
 type FilmData={author:number,watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null,avatar?:string|null,hasCustomAvatar?:boolean}
-type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number,avatar?:string|null}
+type Review={id?:number,reactions?:Reaction[],replies?:Reply[],film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number,avatar?:string|null}
 type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
 function taipei(value?:string|null){
  return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
 }
 const modes=[['login','登入',KeyRound],['join','註冊',UserRound]] as const
-function Avatar({hash,name,size=28}:{hash?:string|null,name?:string,size?:number}){
+export function Avatar({hash,name,size=28}:{hash?:string|null,name?:string,size?:number}){
  if(!hash||!/^[0-9a-f]{64}$/.test(hash)){
   return <span aria-hidden="true" style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:size,height:size,borderRadius:'50%',background:'rgba(255,255,255,.14)',fontSize:Math.max(11,Math.round(size*.45)),fontWeight:600,flexShrink:0}}>{(name||'?').slice(0,1).toUpperCase()}</span>
  }
@@ -280,7 +281,7 @@ return <div className="info" key={f.id}>
  {f.watched&&<><div role="group" className="ratings" aria-label="評分"><div className="bar"><h4>評分</h4><button className="gold" onClick={()=>show('評分與心得',f)}>{mineReview?'修改我的評論':'評分／寫心得'}</button></div>
  {avg?<div className="score"><p className="average"><b>★ {avg}</b><span>滿分 5 · {rated.length} 人評分</span></p><ul>{rated.map((r,i)=><li key={r.member??'anonymous-'+i}><Reviewer review={r} me={me?.id} size={22} onPick={openMember}/><b>★ {Number(r.score)/2}</b></li>)}</ul></div>:<p className="club-note">還沒有人評分。</p>}</div>
  <div role="group" className="reviews" aria-label="觀影心得"><div className="bar"><h4>觀影心得 {!!written.length&&<em>{written.length}</em>}</h4></div>
- {written.map((r,i)=><div key={r.member??'anonymous-'+i} className="review"><div className="by"><Reviewer review={r} me={me?.id} size={32} onPick={openMember}/>{r.score&&<span>給 {r.score/2} 星</span>}</div><p>{r.body}</p></div>)}{!written.length&&<p className="club-note">還沒有人寫心得。</p>}</div></>}
+ {written.map((r,i)=><div key={r.id??r.member??'anonymous-'+i} className="review"><div className="by"><Reviewer review={r} me={me?.id} size={32} onPick={openMember}/>{r.score&&<span>給 {r.score/2} 星</span>}</div><p>{r.body}</p><Feedback review={r} own={r.member===me?.id} admin={admin} onMember={openMember} onChange={()=>R(n=>n+1)}/></div>)}{!written.length&&<p className="club-note">還沒有人寫心得。</p>}</div></>}
 {admin&&<div className="row tools">{f.watched&&<button onClick={()=>show('修改觀影時間',f)}>修改觀影時間</button>}{closed&&winner?.id===f.id&&<button onClick={()=>show('加入已看片單',f)}>加入已看片單</button>}<button className="danger" disabled={busy} onClick={()=>{if(confirm('確定刪除《'+f.title+'》？電影會從一般投票與限定對決一併移除，其票數不再計入。'))act('remove',{id:f.id})}}>刪除電影</button></div>}
 </div>})}
 {(modal==='加入已看片單'||modal==='修改觀影時間')&&<form onSubmit={e=>{e.preventDefault();act(film.watched?'redate':'watch',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>

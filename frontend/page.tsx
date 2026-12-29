@@ -7,7 +7,7 @@ import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphon
 type FilmData={author:number,watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null,avatar?:string|null,hasCustomAvatar?:boolean}
 type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number,avatar?:string|null}
-type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
+type Data={discordEnabled?:boolean,googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
 function taipei(value?:string|null){
  return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
@@ -161,7 +161,7 @@ async function act(action:string,extra:object={}){
  const d=await res.json() as {error:string,token:string,secret:string,status?:number,code?:number}
  if(action==='discordTest'){if(res.ok)window.alert('Discord 測試通知已成功送出。');else E(d.error+(d.status?'（HTTP '+d.status+(d.code?'，Discord '+d.code:'')+'）':''));return}
  if(!res.ok){E(d.error);R(n=>n+1);return}
- if(action==='discordAdd'||action==='discordRemove'){R(n=>n+1);return true}
+ if(action==='discordAdd'||action==='discordRemove'||action==='discordToggle'){if(action==='discordToggle')D(prev=>({...prev,discordEnabled:(extra as {enabled?:string}).enabled==='on'}));R(n=>n+1);return true}
  if(action==='logout')setDraft(null)
  if(action==='logout'){seen.current=[];M('');D(blank);H(false);Club(false);L('login')}
  if(action==='cast'||action==='login'||action==='join'||action==='change'||action==='google'){
@@ -282,7 +282,7 @@ return <div className="info" key={f.id}>
  {modal==='我的帳號'&&<><div style={{display:'flex',alignItems:'center',gap:12,marginBottom:8}}><Avatar hash={me?.avatar} name={me?.name} size={48}/><div><p style={{margin:0}}>{me?.name} · {admin?'最高管理員':'會員'}</p><small style={{opacity:.75}}>頭像來源：{me?.hasCustomAvatar?'自訂 Gravatar 信箱':'登入信箱預設'} · <a href="https://gravatar.com/profile" target="_blank" rel="noreferrer">前往 Gravatar 更換頭像</a></small></div></div>{me?.account&&<p className="account-id">Google 帳號　{me.account}</p>}<form className="profileForm" onSubmit={e=>{e.preventDefault();act('profile',Object.fromEntries(new FormData(e.currentTarget)))}}><label>顯示名稱<input required name="name" maxLength={24} defaultValue={me?.name} autoComplete="nickname"/></label><button className="gold" disabled={busy}>儲存名稱</button></form><form className="profileForm" onSubmit={e=>{e.preventDefault();act('gravatar',Object.fromEntries(new FormData(e.currentTarget)))}}><label>自訂 Gravatar Email（選填）<input type="email" name="email" maxLength={254} placeholder="留空則使用登入信箱"/></label><div className="row"><button className="gold" disabled={busy}>儲存頭像信箱</button>{me?.hasCustomAvatar&&<button type="button" disabled={busy} onClick={()=>act('gravatar',{email:''})}>恢復使用登入信箱</button>}</div></form>{!data.googleOnly&&<button onClick={()=>show('設定密碼')}>{me?.legacy?'設定密碼':'修改密碼'}</button>}{admin&&<><h3>會員管理</h3>{users.filter(u=>u.id!==1).map(u=><div className="bar member-row" key={u.id}><div><strong>{u.name}</strong>{u.account&&<small>{u.account}</small>}</div><button onClick={()=>act('toggle',{id:u.id})}>{u.active?'停用':'啟用'}</button></div>)}</>}<button onClick={()=>act('logout')}>登出</button></>}
 {modal==='設定密碼'&&!data.googleOnly&&<form className="passwordForm" onSubmit={e=>{e.preventDefault();act('change',Object.fromEntries(new FormData(e.currentTarget)))}}><p>儲存後，其他裝置會登出。</p>{!me?.legacy&&<input required name="old" type="password" autoComplete="current-password" placeholder="目前密碼" aria-label="目前密碼"/>}{newPassword}<button disabled={busy} className="gold">儲存密碼</button></form>}
 {modal==='管理投票'&&<>
-<details><summary>Discord 通知 · {(data.channels?.length??(data.linked?1:0))} 個頻道</summary>
+<section className="discord-settings"><div className="discord-switch-row"><div><strong>Discord 通知</strong><p>控制是否自動發送通知</p></div><button type="button" role="switch" aria-checked={data.discordEnabled!==false} aria-label="Discord 自動通知" className="discord-switch" disabled={busy} onClick={()=>act('discordToggle',{enabled:data.discordEnabled===false?'on':'off'})}><span/></button></div><p>目前已{data.discordEnabled===false?'停用':'啟用'} Discord 通知</p><details open><summary>已設定的通知頻道 · {(data.channels?.length??(data.linked?1:0))} 個頻道</summary>
 {data.discordError&&<p role="alert">{data.discordError}</p>}
 {(data.channels??(data.linked?[{id:'legacy',name:'電影會公告頻道'}]:[])).map((channel,i)=><div className="discord-channel" key={channel.id}>
  <strong>Webhook {i+1} · {channel.name}</strong>
@@ -292,7 +292,7 @@ return <div className="info" key={f.id}>
  <input name="channelName" maxLength={60} autoComplete="off" placeholder="頻道名稱（例如：電影會公告）" aria-label="頻道名稱"/>
  <input required name="hook" autoComplete="off" type="password" placeholder="Discord 頻道 Webhook 網址" aria-label="Webhook 網址"/>
  <button disabled={busy}><Plus size={16}/> 新增通知頻道</button>
-</form>}</details>
+</form>}</details></section>
 {pending&&<><h3>平票裁決 · 請選出勝片</h3>{top.map(f=><button key={f.id} disabled={busy} onClick={()=>{if(confirm('確定由《'+f.title+'》勝出？'))act('decide',{id:f.id})}}>{f.title} · {people(f.id).length} 票</button>)}</>}
 {closed&&<form onSubmit={e=>{e.preventDefault();act('schedule',Object.fromEntries(new FormData(e.currentTarget)))}}><label>放映日期<input type="date" required name="screening" defaultValue={round.screening||''}/></label><label>放映時間（台灣時間）<input type="time" name="watchTime" defaultValue={round.showtime||''}/></label><button>更新放映時間</button></form>}
 {!closed&&!pending&&<form key={String(round.id)+round.deadline} className="deadline" onSubmit={e=>{
@@ -305,6 +305,7 @@ return <div className="info" key={f.id}>
 <p>結束時間留空可手動結票。{extra||tie?'對決平票由管理員裁決。':'平票自動開啟平票對決，預設手動結票。'}</p>
 <button className="gold" disabled={!pool.length||busy||(extra&&!open&&selected.length<2)}>{open?'更新日期與截止時間':extra?'開始限定對決':'發起投票'}</button>
 {open&&round.deadline&&<button type="button" disabled={busy} onClick={()=>act('deadline',{deadline:null})}>取消時間限制</button>}
+{open&&<p>{data.discordEnabled===false?'Discord 自動通知已停用。':'變更投票截止時間後，將自動重新發送完整 Discord 投票通知。'}</p>}
 {!pool.length&&<p>請先提名至少一部電影。</p>}</form>}
 {open?<>{top.length?<button disabled={busy} onClick={()=>act('close')}>{top.length>1?(single?'結票並進入裁決':'現在結票，開始平票對決'):'現在結票 · '+top[0].title}</button>:<p>尚無人投票。</p>}</>:closed?<><h3>{winner?.title}</h3><p>確認看完後將移出預選池，並保留本輪投票人。</p><button className="gold" onClick={()=>show('加入已看片單',winner)}>已看完，移到已看片單</button></>:null}
 {(open||pending||closed)&&<button onClick={()=>{if(confirm('確定取消本輪？所有電影都會留在預選池。'))act('cancel')}}>取消本輪</button>}</>}

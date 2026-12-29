@@ -97,9 +97,11 @@ async function storeDiscord(channels:DiscordChannel[],previous:{payload:string}|
  const result=previous?await q('UPDATE hooks SET payload=? WHERE id=1 AND payload=?',payload,previous.payload).run():await q('INSERT OR IGNORE INTO hooks VALUES(1,?)',payload).run()
  return !!result.meta.changes
 }
+async function notificationsEnabled(){return (await q("SELECT payload FROM hooks WHERE id=2").first<{payload:string}>())?.payload!=='off'}
 async function discordList(){
- try{return {channels:(await discordChannels()).map(({id,name})=>({id,name}))}}
- catch{return {channels:[],discordError:'無法解密既有通知設定，請確認 NOTIFICATION_KEY。'}}
+ const discordEnabled=await notificationsEnabled()
+ try{return {discordEnabled,channels:(await discordChannels()).map(({id,name})=>({id,name}))}}
+ catch{return {discordEnabled,channels:[],discordError:'無法解密既有通知設定，請確認 NOTIFICATION_KEY。'}}
 }
 async function verifyDiscordURL(url:string):Promise<string>{
  const controller=new AbortController()
@@ -158,6 +160,7 @@ async function testDiscord(channelId:string){
 }
 async function notify(id:number){
  try{
+ if(!await notificationsEnabled())return
  const r=await q('SELECT r.*,p.title,p.year,p.poster,p.summary,p.trailer FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string|null,year:string|null,poster:string|null,summary:string|null,trailer:string|null,winner:number|null,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
  if(!r||r.status==='tie')return
  const label=r.parent?'平票對決':r.subset?'限定對決':'電影投票'
@@ -373,6 +376,11 @@ export async function POST(req:Request){
  const me=await member(req)
  if(!me)return fail('請重新登入')
  const admin=me.id===1
+ if(admin&&action==='discordToggle'){
+  if(b.enabled!=='on'&&b.enabled!=='off')return fail('通知設定無效')
+  await q('INSERT INTO hooks(id,payload) VALUES(2,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',b.enabled).run()
+  return reply({})
+ }
  if(admin&&action==='discordTest')return testDiscord(val('channelId',80)||'legacy')
  if(admin&&(action==='discordAdd'||action==='discordRemove'||action==='discord')){
   try{
@@ -430,6 +438,7 @@ export async function POST(req:Request){
  }
  if(['start','deadline','cast','cancel','watch'].includes(action))await settle(0,extra)
  let sql
+ let deadlineChanged=false
  if(action==='add'||(action==='edit'&&admin)){
  const title=val('title'),year=val('year',4),summary=val('summary',4000),poster=val('poster',600),link=val('link',600),trailer=val('trailer',600)
  if(!title)return fail('請填寫片名')
@@ -471,6 +480,7 @@ export async function POST(req:Request){
  const deadline=b.deadline?new Date(b.deadline):null
  if(deadline&&(!Number.isFinite(deadline.getTime())||deadline.getTime()<=Date.now()))return fail('結束時間必須晚於現在')
  const iso=deadline?.toISOString()||null
+ if(action==='deadline'){const old=await q("SELECT deadline FROM rounds WHERE id=? AND status='open'",round).first<{deadline:string|null}>();deadlineChanged=!!old&&old.deadline!==iso}
  sql=action==='start'?q("INSERT INTO rounds(status,started,deadline,screening,showtime,subset) SELECT 'open',?,?,?,?,? WHERE "+idle+" AND EXISTS(SELECT 1 FROM pool WHERE removed=0 AND watched IS NULL)",now(),iso,day||null,at||null,extra?JSON.stringify(ids):null):
  q(`UPDATE rounds SET deadline=?,showtime=CASE WHEN ? THEN ? ELSE showtime END,screening=CASE WHEN ? THEN ? ELSE screening END WHERE id=? AND status='open' AND (deadline IS NULL OR deadline>${clock})`,iso,Object.hasOwn(b,"watchTime")?1:0,at||null,Object.hasOwn(b,"screening")?1:0,day||null,round)
  }
@@ -488,7 +498,7 @@ export async function POST(req:Request){
  }
  if(!sql)return fail('沒有操作權限')
  const result=await sql.run()
- if(result.meta.changes&&(action==='start'||action==='decide'))await notify(action==='start'?Number(result.meta.last_row_id):round)
+ if(result.meta.changes&&(action==='start'||action==='decide'||(action==='deadline'&&deadlineChanged)))await notify(action==='start'?Number(result.meta.last_row_id):round)
  return result.meta.changes?reply({}):fail(action==='vote'?'投票已截止或你已經投過票':action==='add'||action==='edit'?'已有相同電影':'請確認票數、投票狀態或是否已投票')
 }
 

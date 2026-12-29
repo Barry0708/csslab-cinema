@@ -135,7 +135,7 @@ const when=round.screening?dateLabel(round.screening)+' '+(round.showtime||'時�
 const top=pool.filter(f=>people(f.id).length&&people(f.id).length===people(pool[0].id).length)
 useEffect(()=>{let live=true
 async function reload(){try{const res=await apiFetch('/api?extra='+Number(extra),{cache:'no-store'});const d=await res.json() as Data;if(live){seen.current[Number(extra)]=d.me?d:undefined;D(d.me?d:{...blank,googleOnly:d.googleOnly});if(!d.me&&me)M('')}}catch{if(live)E('無法更新，請重新整理')}}
-reload();const timer=setInterval(reload,10000);return()=>{live=false;clearInterval(timer)}},[rev,me?.id,extra])
+reload();const refreshWhenVisible=()=>{if(!document.hidden)reload()};document.addEventListener('visibilitychange',refreshWhenVisible);const timer=setInterval(refreshWhenVisible,60000);return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible)}},[rev,me?.id,extra])
 useEffect(()=>{
  if(!open||!round.deadline)return
  const delay=Date.parse(round.deadline)-Date.now()

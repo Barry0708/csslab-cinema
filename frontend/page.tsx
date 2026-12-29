@@ -41,6 +41,10 @@ function useApi<T>(path:string,key:keyof T){
 function Poster({film}:{film:FilmData}){
  return <span className="cover"><Film/>{film.poster&&<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} onError={e=>{e.currentTarget.hidden=true}} loading="lazy" alt="" src={film.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')}/>}</span>
 }
+function Reviewer({review:r,me,size,onPick}:{review:Review,me?:number,size:number,onPick:(id:number)=>void}){
+ if(r.anonymous===1||!r.member)return <strong className="name">{r.name}{r.member&&r.member===me?'（你）':''}</strong>
+ return <><Avatar hash={r.avatar} name={r.name} size={size}/><button className="name-link" onClick={()=>onPick(r.member!)}>{r.name}</button></>
+}
 function Members({films,me,onPick}:{films:FilmData[],me:number,onPick:(id:number)=>void}){
  const {value,failed}=useApi<{members:MemberRow[]}>('/api?members=1','members')
  if(!value)return <p className="club-note" role="status">{failed?'讀取失敗，請切換分頁後再試':'讀取中…'}</p>
@@ -264,17 +268,20 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
 {modal==='成員資料'&&<MemberPage key={who} id={who} films={films} section={section} onSection={Section} onFilm={openFilm}/>}
 {modal==='電影詳情'&&!!back&&<button className="back" onClick={()=>{Who(back);show('成員資料')}}><ArrowLeft size={16}/>回到成員資料</button>}
 {modal==='投票者名單'&&<div style={{maxHeight:'55vh',overflowY:'auto'}}><h3>{film.title} · {people(Number(film.id)).length} 票</h3>{people(Number(film.id)).map((v,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:12,padding:'10px 0',borderBottom:'1px solid rgba(255,255,255,.09)'}}><Avatar hash={v.avatar} name={v.name} size={36}/><button className="name-link" onClick={()=>openMember(v.uid)}>{v.name||'投票者'}</button></div>)}</div>}
-{modal==='電影詳情'&&films.filter(f=>f.id===film.id).map(f=>{const reviews=data.reviews.filter(r=>r.film===f.id),rated=reviews.filter(r=>r.score),avg=rated.length?(rated.reduce((a,r)=>a+Number(r.score),0)/rated.length/2).toFixed(1):'',v=people(f.id),term=encodeURIComponent(f.title+' '+f.year)
+{modal==='電影詳情'&&films.filter(f=>f.id===film.id).map(f=>{const reviews=data.reviews.filter(r=>r.film===f.id),rated=reviews.filter(r=>r.score),written=reviews.filter(r=>r.body),mineReview=reviews.some(r=>r.member===me?.id),avg=rated.length?(rated.reduce((a,r)=>a+Number(r.score),0)/rated.length/2).toFixed(1):'',v=people(f.id),term=encodeURIComponent(f.title+' '+f.year)
 return <div className="info" key={f.id}>
-<div className="bar"><h3>{f.title} <span>{f.year}</span></h3> {history?<b>{avg?'★ '+avg+' / 5 · '+rated.length+' 人評分':'尚無評分'}</b>:<b>{closed&&winner?.id===f.id?'★ 勝出　':''}{v.length} 票</b>}</div>
-<p className="director">導演　{f.director||"待補"}</p><span>{history&&'觀影時間　'+dateLabel(f.watched)+' '+(f.watchTime||'')+'　·　'}<button className="name-link" onClick={()=>openMember(f.author)}>{f.name}</button> 提名</span>
+<div className="bar"><h3>{f.title} <span>{f.year}</span></h3> {!f.watched&&<b>{closed&&winner?.id===f.id?'★ 勝出　':''}{v.length} 票</b>}</div>
+<p className="director">導演　{f.director||"待補"}</p><span>{f.watched&&'觀影時間　'+dateLabel(f.watched)+' '+(f.watchTime||'')+'　·　'}<button className="name-link" onClick={()=>openMember(f.author)}>{f.name}</button> 提名</span>
 <details><summary>{f.summary}</summary><p>{f.summary}</p></details>
 {f.original&&f.original!==f.summary&&<details className="original"><summary>查看英文原文</summary><p lang="en">{f.original}</p></details>}
 {video(f.trailer)&&<iframe className="preview" title={f.title+' 預告'} src={'https://www.youtube-nocookie.com/embed/'+video(f.trailer)} allow="encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>}
 <div className="row"><a href={f.trailer||'https://www.youtube.com/results?search_query='+term+'+官方預告'} target="_blank" rel="noreferrer"><Play/>{f.trailer?'在 YouTube 開啟':'搜尋預告'}</a><a target="_blank" rel="noreferrer" href={f.link.includes('imdb.com/')?f.link:'https://www.imdb.com/find/?q='+term+'&s=tt'}>IMDb</a>{f.link.includes('apple.com/')&&<a target="_blank" rel="noreferrer" href={f.link}>Apple TV</a>}{admin&&<button onClick={()=>show('編輯電影',f)}>編輯</button>}</div>
 
- {history&&<div className="reviews"><div className="bar"><strong>觀影心得</strong><button className="gold" onClick={()=>show('評分與心得',f)}>{reviews.some(r=>r.member===me?.id)?'修改我的評論':'評分／寫心得'}</button></div>{reviews.map((r,i)=><div key={r.member??'anonymous-'+i} className="review"><div style={{display:'flex',alignItems:'center',gap:8}}>{r.anonymous!==1&&<Avatar hash={r.avatar} name={r.name} size={24}/>}{r.anonymous!==1&&r.member?<button className="name-link" onClick={()=>openMember(r.member!)}>{r.name}</button>:<b>{r.name}{r.anonymous===1&&r.member===me?.id?'（你）':''}</b>} {r.score&&<span>★ {r.score/2}</span>}</div>{r.body&&<p>{r.body}</p>}</div>)}</div>}
-{admin&&<div className="row tools">{history&&<button onClick={()=>show('修改觀影時間',f)}>修改觀影時間</button>}{closed&&winner?.id===f.id&&<button onClick={()=>show('加入已看片單',f)}>加入已看片單</button>}<button className="danger" disabled={busy} onClick={()=>{if(confirm('確定刪除《'+f.title+'》？電影會從一般投票與限定對決一併移除，其票數不再計入。'))act('remove',{id:f.id})}}>刪除電影</button></div>}
+ {f.watched&&<><div role="group" className="ratings" aria-label="評分"><div className="bar"><h4>評分</h4><button className="gold" onClick={()=>show('評分與心得',f)}>{mineReview?'修改我的評論':'評分／寫心得'}</button></div>
+ {avg?<div className="score"><p className="average"><b>★ {avg}</b><span>滿分 5 · {rated.length} 人評分</span></p><ul>{rated.map((r,i)=><li key={r.member??'anonymous-'+i}><Reviewer review={r} me={me?.id} size={22} onPick={openMember}/><b>★ {Number(r.score)/2}</b></li>)}</ul></div>:<p className="club-note">還沒有人評分。</p>}</div>
+ <div role="group" className="reviews" aria-label="觀影心得"><div className="bar"><h4>觀影心得 {!!written.length&&<em>{written.length}</em>}</h4></div>
+ {written.map((r,i)=><div key={r.member??'anonymous-'+i} className="review"><div className="by"><Reviewer review={r} me={me?.id} size={32} onPick={openMember}/>{r.score&&<span>給 {r.score/2} 星</span>}</div><p>{r.body}</p></div>)}{!written.length&&<p className="club-note">還沒有人寫心得。</p>}</div></>}
+{admin&&<div className="row tools">{f.watched&&<button onClick={()=>show('修改觀影時間',f)}>修改觀影時間</button>}{closed&&winner?.id===f.id&&<button onClick={()=>show('加入已看片單',f)}>加入已看片單</button>}<button className="danger" disabled={busy} onClick={()=>{if(confirm('確定刪除《'+f.title+'》？電影會從一般投票與限定對決一併移除，其票數不再計入。'))act('remove',{id:f.id})}}>刪除電影</button></div>}
 </div>})}
 {(modal==='加入已看片單'||modal==='修改觀影時間')&&<form onSubmit={e=>{e.preventDefault();act(film.watched?'redate':'watch',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>
 <h3>{film.title}</h3><label>實際觀影日期<input required name="screening" type="date" defaultValue={film.watched?taipei(film.watched).slice(0,10):round.screening||taipei(new Date().toISOString()).slice(0,10)}/></label>
@@ -310,8 +317,8 @@ return <div className="info" key={f.id}>
 {(open||pending||closed)&&<button onClick={()=>{if(confirm('確定取消本輪？所有電影都會留在預選池。'))act('cancel')}}>取消本輪</button>}</>}
 
 {modal==='評分與心得'&&<form className="reviewForm" onSubmit={e=>{e.preventDefault();act('review',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>
-<h3>{film.title}</h3><label>我的評分<select name="score" defaultValue={own?.score?own.score/2:''}><option value="">不評分</option>{Array.from({length:10},(_,i)=><option key={i} value={5-i/2}>★ {5-i/2} / 5</option>)}</select></label>
-<label>心得（會員可見）<textarea name="body" rows={6} maxLength={3000} defaultValue={own?.body} placeholder="看完這部電影，最讓你印象深刻的是什麼？"/></label>
+<h3>{film.title}</h3><fieldset><legend>評分</legend><label>我的評分<select name="score" defaultValue={own?.score?own.score/2:''}><option value="">不評分</option>{Array.from({length:10},(_,i)=><option key={i} value={5-i/2}>★ {5-i/2} / 5</option>)}</select></label></fieldset>
+<fieldset><legend>心得</legend><label>寫下感想（會員可見）<textarea name="body" rows={6} maxLength={3000} defaultValue={own?.body} placeholder="看完這部電影，最讓你印象深刻的是什麼？"/></label></fieldset>
 <label className="anonymous-choice"><input type="checkbox" name="anonymous" defaultChecked={!!own?.anonymous}/>匿名發表（其他會員無法看見你的帳號名稱）</label><button className="gold" disabled={busy}>儲存</button>{own&&<button type="button" onClick={()=>{if(confirm('刪除自己的評分與心得？'))act('erase',{id:film.id})}}>刪除我的評論</button>}</form>}
 {modal==='查找電影資料'&&<p>正在查找《{film.title}》的簡介與預告…</p>}
 {modal==='提名電影'&&<><form className="row" onSubmit={e=>{e.preventDefault();Retry(v=>v+1)}}><input autoFocus aria-label="搜尋電影" value={query} placeholder="輸入中文片名" maxLength={100} onChange={e=>Q(e.target.value)}/><button disabled={!query.trim()}><Search/>搜尋</button></form>{finding&&<p>正在搜尋…</p>}{list.map((f,i)=><button className="result" key={i} onClick={()=>choose(f)}>{f.poster&&<img src={f.poster} alt=""/>}<div>{f.title}　{f.year}<span>{f.summary||"簡介待補"}</span></div></button>)}{/[一-鿿]/.test(query)&&<button onClick={()=>choose({title:query.trim()})}>直接提名《{query.trim()}》</button>}</>}

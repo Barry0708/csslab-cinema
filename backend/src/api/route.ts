@@ -193,7 +193,10 @@ async function notify(id:number){
  }catch{console.warn('Discord notification failed')}
 }
 export async function settle(manual=0,extra=false){
- const due=await q(`SELECT id FROM rounds WHERE status='open' AND subset IS ${extra?'NOT ':''}NULL AND (deadline<=${clock} OR id=?) LIMIT 1`,manual).first<{id:number}>()
+ const channel=extra?'NOT ':''
+ const due=manual
+  ?await q(`SELECT id FROM rounds WHERE status='open' AND subset IS ${channel}NULL AND (deadline<=${clock} OR id=?) LIMIT 1`,manual).first<{id:number}>()
+  :await q(`SELECT id FROM rounds WHERE status='open' AND subset IS ${channel}NULL AND deadline<=${clock} LIMIT 1`).first<{id:number}>()
  if(!due)return false
  const [result]=await env.DB!.batch([q(`WITH totals AS (SELECT film,count(*) n FROM choices WHERE film IN (SELECT id FROM pool WHERE removed=0 AND watched IS NULL) AND round=? GROUP BY film),
  leaders AS (SELECT film FROM totals WHERE n=(SELECT max(n) FROM totals))
@@ -278,7 +281,7 @@ export async function GET(req:Request){
  // Archived rounds are never shown here. Starting from rounds (CROSS JOIN pins that order) reads
  // only the votes of the other rounds instead of the whole history on every refresh.
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member,b.member AS _uid,g.email AS _email,"+displayName+" AS name FROM rounds r CROSS JOIN choices b ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id WHERE r.status IN ('open','tie','closed') AND r.subset "+channel+" ORDER BY b.rowid",me.id),
- q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
+ me.id===1?q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id'):q('SELECT NULL AS id WHERE 0'),
  q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name,CASE WHEN r.anonymous=1 THEN NULL ELSE g.email END AS _email FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
  const avatarMap=new Map<number,string>()
  if(await ensureAvatarStorage()){

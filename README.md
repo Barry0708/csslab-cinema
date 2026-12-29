@@ -53,6 +53,7 @@ CSSLAB Cinema Club brings the entire movie-night experience into one place. Memb
 | Bundler | esbuild |
 | Static site files | `docs/` |
 | Backend API | Cloudflare Workers |
+| Data storage | Cloudflare D1; optional private Google Sheets backend |
 | Authentication | Google Identity Services (when enabled) |
 
 The frontend source is located in `frontend/`, while the generated static site files are stored in `docs/`. Movie, voting, and account data are retrieved through the backend API.
@@ -70,6 +71,10 @@ npm run build
 The build command bundles the frontend into `docs/ui.js` using esbuild.
 
 The API endpoint is configured in `docs/config.js`. A working backend and the appropriate authentication configuration are required for the full website to function.
+
+For the optional Google Sheets backend and D1 migration procedure, see
+[`backend/SHEETS_SETUP.md`](backend/SHEETS_SETUP.md). The production Worker
+continues using D1 until its Sheets cutover flag is enabled.
 
 ---
 

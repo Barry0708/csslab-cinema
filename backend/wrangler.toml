@@ -2,6 +2,7 @@ name = "csslab-cinema"
 main = "src/worker.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
+account_id = "dab5017e49f30957229fbf4c40e852ed"
 [vars]
 FRONTEND_ORIGIN = "https://barry0708.github.io"
 FRONTEND_URL = "https://barry0708.github.io/csslab-cinema/"
@@ -11,5 +12,5 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "csslab-cinema"
-database_id = "ab7f791e-58af-4777-bdc7-d9a152a605ba"
+database_id = "00ca2496-1ee7-44b3-969e-035a9c658136"
 migrations_dir = "migrations"

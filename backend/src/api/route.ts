@@ -229,13 +229,17 @@ async function memberList(){
 async function memberProfile(id:number){
  const person=await q('SELECT m.id,'+displayName+' AS name,g.email AS email '+memberFrom+' WHERE m.id=? AND m.active=1',id).first<{id:number,name:string,email:string|null}>()
  if(!person)return null
- const [nominations,reviews,votes]=await env.DB!.batch([
+ const [nominations,reviews]=await env.DB!.batch([
  q('SELECT id FROM pool WHERE author=? AND removed=0 ORDER BY id DESC',id),
- q('SELECT r.film,r.score FROM reviews r JOIN pool p ON p.id=r.film WHERE r.member=? AND r.anonymous=0 AND p.removed=0 ORDER BY r.updated DESC',id),
- q("SELECT r.id AS round,r.status,r.started,r.parent,CASE WHEN r.subset IS NULL THEN 0 ELSE 1 END AS extra,c.film FROM choices c JOIN rounds r ON r.id=c.round JOIN pool p ON p.id=c.film WHERE c.member=? AND r.status<>'cancelled' AND p.removed=0 ORDER BY r.id DESC,c.rowid",id)])
+ q('SELECT r.film,r.score FROM reviews r JOIN pool p ON p.id=r.film WHERE r.member=? AND r.anonymous=0 AND p.removed=0 ORDER BY r.updated DESC',id)])
  const rated=reviews.results as {film:number,score:number|null}[]
  const avatar=await (await memberAvatars())(person.id,person.email)
- return {id:person.id,name:person.name,avatar,nominations:(nominations.results as {id:number}[]).map(x=>x.id),ratings:rated.filter(x=>x.score),reviewCount:rated.length,votes:votes.results}
+ return {id:person.id,name:person.name,avatar,nominations:(nominations.results as {id:number}[]).map(x=>x.id),ratings:rated.filter(x=>x.score),reviewCount:rated.length}
+}
+async function memberVotePage(id:number,before:number){
+ const rows=await q("WITH page AS MATERIALIZED (SELECT DISTINCT c.round FROM choices c JOIN rounds r ON r.id=c.round JOIN pool p ON p.id=c.film WHERE c.member=? AND c.round<? AND r.status NOT IN ('open','cancelled') AND p.removed=0 ORDER BY c.round DESC LIMIT 6) SELECT r.id AS round,r.status,r.started,r.parent,CASE WHEN r.subset IS NULL THEN 0 ELSE 1 END AS extra,c.film FROM page JOIN choices c ON c.round=page.round AND c.member=? JOIN rounds r ON r.id=c.round JOIN pool p ON p.id=c.film WHERE p.removed=0 ORDER BY r.id DESC,c.rowid",id,before,id).all<{round:number}>()
+ const ids=[...new Set(rows.results.map(r=>r.round))]
+ return {votes:rows.results.filter(r=>ids.slice(0,5).includes(r.round)),next:ids.length>5?ids[4]:null}
 }
 export async function GET(req:Request){
  await initialize()
@@ -261,6 +265,7 @@ export async function GET(req:Request){
  return reply({names:rows.results.map(x=>x.name)})
  }
  if(params.has('members'))return reply({members:await memberList()})
+ if(params.has('memberVotes'))return reply(await memberVotePage(Number(params.get('memberVotes'))||0,Number(params.get('before'))||Number.MAX_SAFE_INTEGER))
  if(params.has('member')){
   const profile=await memberProfile(Number(params.get('member'))||0)
   return profile?reply(profile):fail('找不到這位成員')

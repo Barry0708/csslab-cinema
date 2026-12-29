@@ -28,8 +28,9 @@ function VoteFaces({votes,onMore}:{votes:{name?:string,avatar?:string|null}[],on
 type Person={id:number,name:string,avatar?:string|null}
 type MemberRow=Person&{nominations:number,reviews:number}
 type Vote={round:number,status:string,started:string,parent:number|null,extra:number,film:number}
-type Profile=Person&{nominations:number[],ratings:{film:number,score:number}[],reviewCount:number,votes:Vote[]}
+type Profile=Person&{nominations:number[],ratings:{film:number,score:number}[],reviewCount:number}
 const profileCache=new Map<string,unknown>()
+const voteHistoryCache=new Map<string,{votes:Vote[],next:number|null}>()
 function useApi<T>(path:string,key:keyof T){
  const [value,setValue]=useState<T>(),[failed,setFailed]=useState(false)
  useEffect(()=>{
@@ -58,9 +59,18 @@ const sections=['提名','評分','投票'] as const
 type Section=typeof sections[number]
 function MemberPage({id,films,section,onSection,onFilm}:{id:number,films:FilmData[],section:Section,onSection:(s:Section)=>void,onFilm:(f:FilmData)=>void}){
  const {value,failed}=useApi<Profile>('/api?member='+id,'nominations')
+ const [pages,Pages]=useState<Vote[]>([]),[next,Next]=useState<number|null>(null),[loaded,Loaded]=useState(false),[loading,Loading]=useState(false),[voteError,VoteError]=useState(false)
+ const pending=useRef(false),generation=useRef(0)
+ async function loadVotes(before:number|null=null){
+ if(pending.current)return;pending.current=true;Loading(true);VoteError(false);const g=generation.current
+ const path='/api?memberVotes='+id+(before?'&before='+before:'')
+ try{let page=voteHistoryCache.get(path);if(!page){const res=await apiFetch(path,{cache:'no-store'});if(!res.ok)throw Error();page=await res.json() as {votes:Vote[],next:number|null};if(!Array.isArray(page.votes))throw Error();if(g===generation.current)voteHistoryCache.set(path,page)}if(g===generation.current){Pages(old=>before?[...old,...page!.votes]:page!.votes);Next(page.next);Loaded(true)}}catch{if(g===generation.current)VoteError(true)}finally{if(g===generation.current){pending.current=false;Loading(false)}}
+ }
+ useEffect(()=>{if(section==='投票'&&!loaded)loadVotes()},[section,loaded])
+ useEffect(()=>()=>{generation.current++;pending.current=false},[])
  if(!value)return <p role="status">{failed?'讀取失敗，請關閉後再試':'讀取中…'}</p>
- const rounds=[...new Set(value.votes.map(v=>v.round))].map(round=>value.votes.filter(v=>v.round===round))
- const counts={'提名':value.nominations.length,'評分':value.ratings.length,'投票':rounds.length}
+ const rounds=[...new Set(pages.map(v=>v.round))].map(round=>pages.filter(v=>v.round===round))
+ const counts={'提名':value.nominations.length,'評分':value.ratings.length,'投票':loaded?rounds.length+(next!==null?'+':''):'—'}
  const shelf=(items:{film:number,score?:number}[],empty:string)=>items.length?<div className="shelf">{items.map(({film,score})=>{const f=films.find(x=>x.id===film)
   return f&&<button key={film} onClick={()=>onFilm(f)} aria-label={'查看詳情：'+f.title+(score?'，評分 '+score/2+' 星':'')}><span className="art"><Poster film={f}/>{score&&<b>★ {score/2}</b>}</span><strong>{f.title}</strong></button>})}</div>:<p className="club-note">{empty}</p>
  return <div className="profile">
@@ -69,7 +79,8 @@ function MemberPage({id,films,section,onSection,onFilm}:{id:number,films:FilmDat
  <div className="panel" key={section} role="tabpanel">
  {section==='提名'&&shelf(value.nominations.map(film=>({film})),'還沒有提名電影。')}
  {section==='評分'&&shelf(value.ratings,'還沒有具名評分。')}
- {section==='投票'&&(rounds.length?rounds.map(picks=>{const r=picks[0];return <div className="vote-log" key={r.round}><p><strong>{r.parent?'平票對決':r.extra?'限定對決':'電影投票'}</strong>{r.status==='open'&&<em>進行中</em>}<time>{new Date(r.started).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'})}</time></p>{shelf(picks.map(p=>({film:p.film})),'')}</div>}):<p className="club-note">還沒有投票紀錄。</p>)}
+ {section==='投票'&&(rounds.length?rounds.map(picks=>{const r=picks[0];return <div className="vote-log" key={r.round}><p><strong>{r.parent?'平票對決':r.extra?'限定對決':'電影投票'}</strong>{r.status==='open'&&<em>進行中</em>}<time>{new Date(r.started).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'})}</time></p>{shelf(picks.map(p=>({film:p.film})),'')}</div>}):loaded&&!voteError?<p className="club-note">還沒有投票紀錄。</p>:null)}
+ {section==='投票'&&<>{loading&&<p>讀取中…</p>}{voteError&&<button onClick={()=>loadVotes(loaded?next:null)}>讀取失敗，重試</button>}{loaded&&next!==null&&!loading&&!voteError&&<button onClick={()=>loadVotes(next)}>載入更多（5 輪）</button>}</>}
  </div>
  </div>
 }
@@ -143,7 +154,7 @@ const archive=history||club||profileArchive
 async function reload(full=false){if(running||document.hidden&&!full)return;running=true;try{
  const path='/api?extra='+Number(extra)+'&archive='+Number(archive)+(!full&&current?.version?'&poll=1&meta='+current.version.meta+'&votesVersion='+current.version.votes:'')
  const res=await apiFetch(path,{cache:'no-store'});if(!res.ok)throw Error();const d=await res.json() as Data
- if(live){if(d.me){if(current?.version?.meta!==d.version?.meta||current?.version?.votes!==d.version?.votes)profileCache.clear();current=d.unchanged||!d.films?{...current!,...d}:d;seen.current[Number(extra)]=current;D(current)}else{current=undefined;seen.current=[];profileCache.clear();D({...blank,googleOnly:d.googleOnly});if(me)M('')}}
+ if(live){if(d.me){if(current?.version?.meta!==d.version?.meta){profileCache.clear();if(current?.version)voteHistoryCache.clear();}current=d.unchanged||!d.films?{...current!,...d}:d;seen.current[Number(extra)]=current;D(current)}else{current=undefined;seen.current=[];profileCache.clear();voteHistoryCache.clear();D({...blank,googleOnly:d.googleOnly});if(me)M('')}}
  }catch{if(live)E('無法更新，請重新整理')}finally{running=false}}
  reload(true);const refreshWhenVisible=()=>{if(!document.hidden&&current?.me&&!history&&!club)reload()};document.addEventListener('visibilitychange',refreshWhenVisible);const timer=setInterval(refreshWhenVisible,60000);return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible)}},[rev,me?.id,extra,history,club,profileArchive])
 useEffect(()=>{
@@ -172,7 +183,7 @@ async function act(action:string,extra:object={}){
  if(action==='discordTest'){if(res.ok)window.alert('Discord 測試通知已成功送出。');else E(d.error+(d.status?'（HTTP '+d.status+(d.code?'，Discord '+d.code:'')+'）':''));return}
  if(!res.ok){E(d.error);R(n=>n+1);return}
  if(action==='discordAdd'||action==='discordRemove'||action==='discordToggle'){if(action==='discordToggle')D(prev=>({...prev,discordEnabled:(extra as {enabled?:string}).enabled==='on'}));R(n=>n+1);return true}
- profileCache.clear()
+ if(action!=='cast'){profileCache.clear();voteHistoryCache.clear()}
  if(action==='logout')setDraft(null)
  if(action==='logout'){seen.current=[];M('');D(blank);H(false);Club(false);L('login')}
  if(action==='cast'||action==='login'||action==='join'||action==='change'||action==='google'){

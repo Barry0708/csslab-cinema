@@ -82,7 +82,10 @@ html,body{overflow-x:clip}html:has(.shade){overflow:hidden}body:has(.shade){over
 .shelf button>strong{display:block;margin-top:7px;font-size:14px;letter-spacing:0;line-height:1.4}
 .vote-log{border-top:1px solid #43342b;padding:14px 0}.vote-log p{display:flex;align-items:center;gap:10px;margin:0 0 10px}.vote-log p strong{letter-spacing:0}.vote-log time{margin-left:auto;font-size:14px;color:#ffbc83}.vote-log em{font-size:12px;font-style:normal}
 .dialog button.back{margin:0 0 14px;font-size:14px;padding:7px 12px}
-@media(max-width:650px){.club{grid-template-columns:1fr}.shelf{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.club{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.member-card{padding:12px 10px;gap:12px}.member-card .who{flex-direction:column;gap:8px;text-align:center}.member-card .who>span:last-child{justify-items:center;width:100%}
+.member-card strong{font-size:16px;max-width:100%;overflow-wrap:anywhere;justify-content:center}.member-card .sub{font-size:12px}
+.peek{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:auto}.peek>.cover:nth-child(n+3){display:none}.shelf{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:400px){.tabs{gap:8px}}
 .dialog.member{height:min(680px,calc(100vh - 30px));height:min(680px,calc(100svh - 30px));display:flex;flex-direction:column}
 .member>.bar,.profile>.who,.profile>.stats{flex:none}.profile{flex:1;min-height:0;display:flex;flex-direction:column}

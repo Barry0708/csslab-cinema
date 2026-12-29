@@ -265,8 +265,13 @@ export async function GET(req:Request){
   const profile=await memberProfile(Number(params.get('member'))||0)
   return profile?reply(profile):fail('找不到這位成員')
  }
+ const archive=params.get('archive')!=='0'
+ const versions=await q('SELECT kind,version FROM cache_versions').all<{kind:string,version:number}>()
+ const version=Object.fromEntries(versions.results.map(r=>[r.kind,r.version]))
+ const poll=params.get('poll')==='1'&&params.get('meta')===String(version.meta)
+ if(poll&&params.get('votesVersion')===String(version.votes))return reply({me,version,unchanged:true})
  const [films,round,votes,users,reviews]=await env.DB!.batch([
- q(`WITH current_round AS MATERIALIZED (
+ poll?q("SELECT NULL WHERE 0"):q(`WITH current_round AS MATERIALIZED (
   SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1
  ), vote_totals AS MATERIALIZED (
   SELECT c.film,count(*) AS n FROM choices c JOIN pool candidate ON candidate.id=c.film
@@ -279,21 +284,22 @@ export async function GET(req:Request){
   (r.subset IS NULL OR p.id IN (SELECT value FROM json_each(r.subset)))
   AND (r.parent IS NULL OR p.id IN (SELECT film FROM leaders)) AS eligible
  FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id
- LEFT JOIN current_round r ON 1=1 WHERE p.removed=0 ORDER BY p.watched DESC,p.id DESC`),
+ LEFT JOIN current_round r ON 1=1 WHERE p.removed=0 ${archive?'':'AND p.watched IS NULL'} ORDER BY p.watched DESC,p.id DESC`),
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
  // Archived rounds are never shown here. Starting from rounds (CROSS JOIN pins that order) reads
  // only the votes of the other rounds instead of the whole history on every refresh.
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member,b.member AS _uid,g.email AS _email,"+displayName+" AS name FROM rounds r CROSS JOIN choices b ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id WHERE r.status IN ('open','tie','closed') AND r.subset "+channel+" ORDER BY b.rowid",me.id),
- me.id===1?q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id'):q('SELECT NULL AS id WHERE 0'),
- q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name,CASE WHEN r.anonymous=1 THEN NULL ELSE g.email END AS _email FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
+ !poll&&me.id===1?q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id'):q('SELECT NULL AS id WHERE 0'),
+ !poll&&archive?q("SELECT r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name,CASE WHEN r.anonymous=1 THEN NULL ELSE g.email END AS _email FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id):q("SELECT NULL WHERE 0")])
  const avatarMap=new Map<number,string>()
  if(await ensureAvatarStorage()){
   try{for(const a of (await q('SELECT member,hash FROM member_avatars').all<{member:number,hash:string}>()).results)avatarMap.set(a.member,a.hash)}catch{avatarReady=false}
  }
  const safeReviews=await Promise.all((reviews.results as Record<string,unknown>[]).map(async({_email,...r})=>({...r,avatar:r.anonymous?null:(avatarMap.get(Number(r.member))||await gravatarHash(typeof _email==='string'?_email:null))})))
  const safeVotes=await Promise.all((votes.results as Record<string,unknown>[]).map(async({_uid,_email,...v})=>({...v,uid:Number(_uid),avatar:avatarMap.get(Number(_uid))||await gravatarHash(typeof _email==='string'?_email:null)})))
+ if(poll)return reply({me,version,round:round.results[0]||{},votes:safeVotes})
  const discord=me.id===1?await discordList():{channels:[]}
- return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:safeVotes,users:users.results,reviews:safeReviews})
+ return reply({me,version,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:safeVotes,users:users.results,reviews:safeReviews})
 }
 export async function POST(req:Request){
  await initialize()

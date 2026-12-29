@@ -7,7 +7,7 @@ import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphon
 type FilmData={author:number,watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null,avatar?:string|null,hasCustomAvatar?:boolean}
 type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number,avatar?:string|null}
-type Data={discordEnabled?:boolean,googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
+type Data={version?:{meta:number,votes:number},unchanged?:boolean,discordEnabled?:boolean,googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
 function taipei(value?:string|null){
  return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
@@ -29,11 +29,14 @@ type Person={id:number,name:string,avatar?:string|null}
 type MemberRow=Person&{nominations:number,reviews:number}
 type Vote={round:number,status:string,started:string,parent:number|null,extra:number,film:number}
 type Profile=Person&{nominations:number[],ratings:{film:number,score:number}[],reviewCount:number,votes:Vote[]}
+const profileCache=new Map<string,unknown>()
 function useApi<T>(path:string,key:keyof T){
  const [value,setValue]=useState<T>(),[failed,setFailed]=useState(false)
  useEffect(()=>{
  let live=true
- apiFetch(path,{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as T;if(d[key]===undefined)throw Error();if(live)setValue(d)}).catch(()=>{if(live)setFailed(true)})
+ const cached=profileCache.get(path) as T|undefined
+ if(cached){setValue(cached);return}
+ apiFetch(path,{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as T;if(d[key]===undefined)throw Error();if(live){profileCache.set(path,d);setValue(d)}}).catch(()=>{if(live)setFailed(true)})
  return()=>{live=false}
  },[path])
  return {value,failed}
@@ -121,6 +124,7 @@ function video(url:string){
  try{const u=new URL(url),v=u.searchParams.get('v')||u.pathname.split('/').pop()||''
  return /^[a-zA-Z0-9_-]{11}$/.test(v)?v:''}catch{return ''}
 }
+const [club,Club]=useState(false),[profileArchive,ProfileArchive]=useState(false)
 const [data,D]=useState<Data>(blank),[history,H]=useState(false),[modal,M]=useState(''),[mode,L]=useState('login'),[error,E]=useState(''),[busy,B]=useState(false),[film,F]=useState<Partial<FilmData>>({}),[list,A]=useState<FilmData[]>([]),[query,Q]=useState(''),[rev,R]=useState(0)
 const {me,round,films,votes,users}=data,admin=me?.id===1,tie=!!round.parent&&round.status==='open',open=round.status==='open',closed=round.status==='closed',winner=films.find(f=>f.id===round.winner),people=(id:number)=>votes.filter(v=>v.film===id),mine=(id:number)=>people(id).some(v=>v.member===me?.id)
  const pending=round.status==='tie',single=extra||!!round.parent&&(open||closed||pending)
@@ -133,9 +137,15 @@ const ids=open&&draft?.round===round.id?draft.ids.filter(id=>shown.some(f=>f.id=
 const dirty=ids.length!==saved.length||ids.some(id=>!saved.includes(id))
 const when=round.screening?dateLabel(round.screening)+' '+(round.showtime||'時間待定'):'日期待定'
 const top=pool.filter(f=>people(f.id).length&&people(f.id).length===people(pool[0].id).length)
-useEffect(()=>{let live=true
-async function reload(){try{const res=await apiFetch('/api?extra='+Number(extra),{cache:'no-store'});const d=await res.json() as Data;if(live){seen.current[Number(extra)]=d.me?d:undefined;D(d.me?d:{...blank,googleOnly:d.googleOnly});if(!d.me&&me)M('')}}catch{if(live)E('無法更新，請重新整理')}}
-reload();const refreshWhenVisible=()=>{if(!document.hidden)reload()};document.addEventListener('visibilitychange',refreshWhenVisible);const timer=setInterval(refreshWhenVisible,60000);return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible)}},[rev,me?.id,extra])
+useEffect(()=>{let live=true,running=false
+let current:Data|undefined
+const archive=history||club||profileArchive
+async function reload(full=false){if(running||document.hidden&&!full)return;running=true;try{
+ const path='/api?extra='+Number(extra)+'&archive='+Number(archive)+(!full&&current?.version?'&poll=1&meta='+current.version.meta+'&votesVersion='+current.version.votes:'')
+ const res=await apiFetch(path,{cache:'no-store'});if(!res.ok)throw Error();const d=await res.json() as Data
+ if(live){if(d.me){if(current?.version?.meta!==d.version?.meta||current?.version?.votes!==d.version?.votes)profileCache.clear();current=d.unchanged||!d.films?{...current!,...d}:d;seen.current[Number(extra)]=current;D(current)}else{current=undefined;seen.current=[];profileCache.clear();D({...blank,googleOnly:d.googleOnly});if(me)M('')}}
+ }catch{if(live)E('無法更新，請重新整理')}finally{running=false}}
+ reload(true);const refreshWhenVisible=()=>{if(!document.hidden&&current?.me&&!history&&!club)reload()};document.addEventListener('visibilitychange',refreshWhenVisible);const timer=setInterval(refreshWhenVisible,60000);return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible)}},[rev,me?.id,extra,history,club,profileArchive])
 useEffect(()=>{
  if(!open||!round.deadline)return
  const delay=Date.parse(round.deadline)-Date.now()
@@ -144,8 +154,8 @@ useEffect(()=>{
  return()=>clearTimeout(timer)
 },[open,round.deadline])
 const closer=useRef<ReturnType<typeof setTimeout>>(undefined),[leaving,Leave]=useState(false)
-const [who,Who]=useState(0),[club,Club]=useState(false),[section,Section]=useState<Section>('提名'),[back,Back]=useState(0)
-function openMember(id:number){Who(id);Section('提名');show('成員資料')}
+const [who,Who]=useState(0),[section,Section]=useState<Section>('提名'),[back,Back]=useState(0)
+function openMember(id:number){ProfileArchive(true);Who(id);Section('提名');show('成員資料')}
 function openFilm(f:FilmData){show('電影詳情',f);Back(who)}
 function show(m='',f:Partial<FilmData>={}){
  clearTimeout(closer.current);E('')
@@ -162,10 +172,11 @@ async function act(action:string,extra:object={}){
  if(action==='discordTest'){if(res.ok)window.alert('Discord 測試通知已成功送出。');else E(d.error+(d.status?'（HTTP '+d.status+(d.code?'，Discord '+d.code:'')+'）':''));return}
  if(!res.ok){E(d.error);R(n=>n+1);return}
  if(action==='discordAdd'||action==='discordRemove'||action==='discordToggle'){if(action==='discordToggle')D(prev=>({...prev,discordEnabled:(extra as {enabled?:string}).enabled==='on'}));R(n=>n+1);return true}
+ profileCache.clear()
  if(action==='logout')setDraft(null)
  if(action==='logout'){seen.current=[];M('');D(blank);H(false);Club(false);L('login')}
  if(action==='cast'||action==='login'||action==='join'||action==='change'||action==='google'){
- const check=await apiFetch('/api?extra='+Number(isSpecial),{cache:'no-store'})
+ const check=await apiFetch('/api?extra='+Number(isSpecial)+'&archive='+Number(history||club||profileArchive),{cache:'no-store'})
  const current=await check.json() as Data
  if(!current.me){E('登入狀態未建立，請重新整理或使用 Safari／Chrome 開啟網站。');return}
  D(current);setDraft(null)
@@ -218,7 +229,7 @@ const login=data.googleOnly===undefined?<div className="login"><h2>進入放映�
 function tab(special:boolean,archive=false,members=false){
  const place=(h:boolean,e:boolean,c:boolean)=>c?3:h?2:e?1:0
  Way(Math.sign(place(archive,special,members)-place(history,extra,club)))
- H(archive);Club(members)
+ ProfileArchive(false);H(archive);Club(members)
  if(special!==extra){const last=seen.current[Number(special)]
  D(old=>last&&last.me?.id===old.me?.id?last:{...blank,me:old.me,googleOnly:old.googleOnly,users:old.users,films:old.films});Extra(special)}
 }

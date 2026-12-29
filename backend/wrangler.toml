@@ -14,3 +14,11 @@ binding = "DB"
 database_name = "csslab-cinema"
 database_id = "00ca2496-1ee7-44b3-969e-035a9c658136"
 migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "LIVE_VOTES"
+class_name = "LiveVotes"
+
+[[migrations]]
+tag = "live-votes-v1"
+new_sqlite_classes = ["LiveVotes"]

@@ -1,3 +1,4 @@
+import {publish} from '../realtime'
 import {searchMovies,lookup} from '../movies'
 import {env} from 'cloudflare:workers'
 import {verifyGoogle} from '../google'
@@ -45,7 +46,7 @@ async function ensureAvatarStorage(){
   return true
  }catch{return false}
 }
-async function member(req:Request){
+export async function member(req:Request){
  const key=cookie(req,'club')
  if(!key)return null
  const row=await q('SELECT m.id,'+displayName+' AS name,g.email AS account FROM sessions s JOIN members m ON m.id=s.uid LEFT JOIN google_accounts g ON g.member=m.id WHERE s.token=? AND s.expires>? AND m.active=1'+(googleEnabled()?" AND g.sub IS NOT NULL AND s.name='google'":''),await hash(key),now()).first<{id:number,name:string,account:string|null,customAvatar:string|null}>()
@@ -208,7 +209,7 @@ export async function settle(manual=0,extra=false){
  winner=CASE WHEN (SELECT count(*) FROM leaders)=1 THEN (SELECT film FROM leaders LIMIT 1) END
  WHERE id=? AND status='open' AND (deadline<=${clock} OR id=?)`,due.id,due.id,manual),
  q("INSERT INTO rounds(status,started,parent,screening,showtime,subset) SELECT 'open',?,id,screening,showtime,subset FROM rounds WHERE id=? AND status='runoff' AND NOT EXISTS(SELECT 1 FROM rounds WHERE parent=?)",now(),due.id,due.id)])
- if(result.meta.changes)await notify(due.id)
+ if(result.meta.changes){await publish({type:"invalidate"});await notify(due.id)}
  return !!result.meta.changes
 }
 // Member pages are visible to every signed-in member. Emails only feed the avatar hash, and
@@ -514,3 +515,13 @@ export async function POST(req:Request){
 }
 
 
+
+// One shared snapshot for both voting views; no account emails or session data are broadcast.
+export async function liveVoteSnapshot(){
+ const [versions,rows]=await env.DB!.batch([
+ q('SELECT kind,version FROM cache_versions'),
+ q("SELECT b.film,b.member AS uid,"+displayName+" AS name,g.email AS email,a.hash AS avatar,CASE WHEN r.subset IS NULL THEN 0 ELSE 1 END AS extra FROM rounds r CROSS JOIN choices b ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN member_avatars a ON a.member=m.id WHERE r.status IN ('open','tie','closed') ORDER BY b.rowid")])
+ const version=Object.fromEntries((versions.results as any[]).map(r=>[r.kind,r.version]))
+ const votes=await Promise.all((rows.results as any[]).map(async({email,avatar,...v})=>({...v,avatar:avatar||await gravatarHash(email)})))
+ return {type:'votes',version,votes}
+}

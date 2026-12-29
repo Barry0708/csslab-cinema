@@ -1,7 +1,7 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
 import {calm,useFlip,TabLine,Count,Headline,sparks,hop,grow} from './motion'
-import {apiFetch} from './transport'
+import {apiFetch,liveSocket} from './transport'
 import {translateToZhTw,hasChinese} from './translation'
 import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2,UsersRound,ArrowLeft} from 'lucide-react'
 type FilmData={author:number,watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
@@ -148,15 +148,38 @@ const ids=open&&draft?.round===round.id?draft.ids.filter(id=>shown.some(f=>f.id=
 const dirty=ids.length!==saved.length||ids.some(id=>!saved.includes(id))
 const when=round.screening?dateLabel(round.screening)+' '+(round.showtime||'時間待定'):'日期待定'
 const top=pool.filter(f=>people(f.id).length&&people(f.id).length===people(pool[0].id).length)
-useEffect(()=>{let live=true,running=false
+useEffect(()=>{let live=true,running=false,pendingReload=false
 let current:Data|undefined
 const archive=history||club||profileArchive
-async function reload(full=false){if(running||document.hidden&&!full)return;running=true;try{
+async function reload(full=false){if(running){pendingReload=true;return}if(document.hidden&&!full)return;running=true;try{
  const path='/api?extra='+Number(extra)+'&archive='+Number(archive)+(!full&&current?.version?'&poll=1&meta='+current.version.meta+'&votesVersion='+current.version.votes:'')
  const res=await apiFetch(path,{cache:'no-store'});if(!res.ok)throw Error();const d=await res.json() as Data
  if(live){if(d.me){if(current?.version?.meta!==d.version?.meta){profileCache.clear();if(current?.version)voteHistoryCache.clear();}current=d.unchanged||!d.films?{...current!,...d}:d;seen.current[Number(extra)]=current;D(current)}else{current=undefined;seen.current=[];profileCache.clear();voteHistoryCache.clear();D({...blank,googleOnly:d.googleOnly});if(me)M('')}}
- }catch{if(live)E('無法更新，請重新整理')}finally{running=false}}
- reload(true);const refreshWhenVisible=()=>{if(!document.hidden&&current?.me&&!history&&!club)reload()};document.addEventListener('visibilitychange',refreshWhenVisible);const timer=setInterval(refreshWhenVisible,60000);return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible)}},[rev,me?.id,extra,history,club,profileArchive])
+ }catch{if(live)E('無法更新，請重新整理')}finally{running=false;if(live&&pendingReload){pendingReload=false;void reload()}}}
+ let socket:WebSocket|null=null,retryTimer:ReturnType<typeof setTimeout>,renewTimer:ReturnType<typeof setTimeout>
+ const disconnect=()=>{clearTimeout(retryTimer);clearTimeout(renewTimer);const old=socket;socket=null;if(old){old.onclose=null;old.close()}}
+ const connectLive=()=>{
+  if(!live||document.hidden||!me?.id||socket)return
+  try{socket=liveSocket()}catch{socket=null}
+  if(!socket){retryTimer=setTimeout(connectLive,15000);return}
+  const ws=socket
+  ws.onopen=()=>{if(!live||socket!==ws)return;void reload();renewTimer=setTimeout(()=>{disconnect();connectLive()},270000)}
+  ws.onmessage=e=>{if(!live||socket!==ws)return;try{
+   const msg=JSON.parse(e.data)
+   if(msg.type==='votes'&&current?.version&&msg.version?.meta===current.version.meta&&!running){
+    if(msg.version.votes<=current.version.votes)return
+    current={...current,version:msg.version,votes:msg.votes.filter((v:any)=>v.extra===Number(extra)).map(({extra:_,...v}:any)=>({...v,member:v.uid===current?.me?.id?v.uid:null}))}
+    seen.current[Number(extra)]=current;D(current)
+   }else void reload()
+  }catch{void reload()}}
+  ws.onerror=()=>ws.close()
+  ws.onclose=()=>{if(socket!==ws)return;socket=null;clearTimeout(renewTimer);if(live&&!document.hidden){void reload();retryTimer=setTimeout(connectLive,15000)}}
+ }
+ reload(true);connectLive()
+ const refreshWhenVisible=()=>{if(document.hidden){disconnect();return}void reload();connectLive()}
+ document.addEventListener('visibilitychange',refreshWhenVisible)
+ const timer=setInterval(()=>{if(!document.hidden&&current?.me&&socket?.readyState!==WebSocket.OPEN)void reload()},60000)
+ return()=>{live=false;disconnect();clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible)}},[rev,me?.id,extra,history,club,profileArchive])
 useEffect(()=>{
  if(!open||!round.deadline)return
  const delay=Date.parse(round.deadline)-Date.now()

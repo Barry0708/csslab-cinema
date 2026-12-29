@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef} from 'react'
 import type {CSSProperties} from 'react'
 export const calm=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 const spring='cubic-bezier(.25,1.5,.4,1)'
-const order=['vote','duel','history']
+const order=['vote','duel','history','club']
 type Spot={x:number,y:number}
 
 // Tiles glide to their new place when the order changes. New tiles fade in.

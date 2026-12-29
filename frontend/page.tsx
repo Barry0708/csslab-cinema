@@ -3,11 +3,11 @@ import {useState,useEffect,useRef} from 'react'
 import {calm,useFlip,TabLine,Count,Headline,sparks,hop,grow} from './motion'
 import {apiFetch} from './transport'
 import {translateToZhTw,hasChinese} from './translation'
-import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2} from 'lucide-react'
-type FilmData={watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
+import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2,UsersRound,ArrowLeft} from 'lucide-react'
+type FilmData={author:number,watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null,avatar?:string|null,hasCustomAvatar?:boolean}
 type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number,avatar?:string|null}
-type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
+type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
 function taipei(value?:string|null){
  return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
@@ -24,6 +24,51 @@ function VoteFaces({votes,onMore}:{votes:{name?:string,avatar?:string|null}[],on
  useEffect(()=>{const el=ref.current;if(!el)return;const resize=()=>setCapacity(Math.max(1,Math.min(7,Math.floor((el.clientWidth+4)/32))));resize();const observer=new ResizeObserver(resize);observer.observe(el);return()=>observer.disconnect()},[])
  const visible=votes.length>capacity?capacity-1:capacity
  return <button type="button" aria-label="查看投票者名單" disabled={!votes.length} onClick={onMore} ref={ref} style={{width:'100%',padding:0,border:0,background:'transparent',cursor:votes.length?'pointer':'default',display:'flex',gap:4,alignItems:'center',minWidth:0,height:28,marginTop:6}}>{votes.slice(0,visible).map((v,i)=><span key={i} title={v.name||'投票者'} style={{display:'inline-flex',flexShrink:0}}><Avatar hash={v.avatar} name={v.name}/></span>)}{votes.length>capacity&&<span style={{width:28,height:28,borderRadius:'50%',fontSize:11,flexShrink:0,display:'grid',placeItems:'center',background:'rgba(255,255,255,.12)'}}>+{votes.length-visible}</span>}</button>
+}
+type Person={id:number,name:string,avatar?:string|null}
+type MemberRow=Person&{nominations:number,reviews:number}
+type Vote={round:number,status:string,started:string,parent:number|null,extra:number,film:number}
+type Profile=Person&{nominations:number[],ratings:{film:number,score:number}[],reviewCount:number,votes:Vote[]}
+function useApi<T>(path:string,key:keyof T){
+ const [value,setValue]=useState<T>(),[failed,setFailed]=useState(false)
+ useEffect(()=>{
+ let live=true
+ apiFetch(path,{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as T;if(d[key]===undefined)throw Error();if(live)setValue(d)}).catch(()=>{if(live)setFailed(true)})
+ return()=>{live=false}
+ },[path])
+ return {value,failed}
+}
+function Poster({film}:{film:FilmData}){
+ return <span className="cover"><Film/>{film.poster&&<img ref={ready} onLoad={e=>{e.currentTarget.dataset.ready='1'}} onError={e=>{e.currentTarget.hidden=true}} loading="lazy" alt="" src={film.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','400x400bb')}/>}</span>
+}
+function Members({films,me,onPick}:{films:FilmData[],me:number,onPick:(id:number)=>void}){
+ const {value,failed}=useApi<{members:MemberRow[]}>('/api?members=1','members')
+ if(!value)return <p className="club-note" role="status">{failed?'讀取失敗，請切換分頁後再試':'讀取中…'}</p>
+ return <><div className="bar"><h2>全部成員 <em>{value.members.length}</em></h2><span>依提名數排序</span></div>
+ <div className="club">{value.members.map((m,i)=>{const picks=films.filter(f=>f.author===m.id)
+ return <button className="member-card" style={{'--i':Math.min(i,12)} as React.CSSProperties} key={m.id} onClick={()=>onPick(m.id)}>
+ <span className="who"><Avatar hash={m.avatar} name={m.name} size={52}/><span><strong>{m.name}{m.id===me&&<em>你</em>}</strong><span className="sub">提名 {m.nominations}　·　心得 {m.reviews}</span></span></span>
+ <span className="peek">{picks.slice(0,4).map(f=><Poster film={f} key={f.id}/>)}{!picks.length&&<span className="sub">還沒有提名電影</span>}</span>
+ </button>})}</div></>
+}
+const sections=['提名','評分','投票'] as const
+type Section=typeof sections[number]
+function MemberPage({id,films,section,onSection,onFilm}:{id:number,films:FilmData[],section:Section,onSection:(s:Section)=>void,onFilm:(f:FilmData)=>void}){
+ const {value,failed}=useApi<Profile>('/api?member='+id,'nominations')
+ if(!value)return <p role="status">{failed?'讀取失敗，請關閉後再試':'讀取中…'}</p>
+ const rounds=[...new Set(value.votes.map(v=>v.round))].map(round=>value.votes.filter(v=>v.round===round))
+ const counts={'提名':value.nominations.length,'評分':value.ratings.length,'投票':rounds.length}
+ const shelf=(items:{film:number,score?:number}[],empty:string)=>items.length?<div className="shelf">{items.map(({film,score})=>{const f=films.find(x=>x.id===film)
+  return f&&<button key={film} onClick={()=>onFilm(f)} aria-label={'查看詳情：'+f.title+(score?'，評分 '+score/2+' 星':'')}><span className="art"><Poster film={f}/>{score&&<b>★ {score/2}</b>}</span><strong>{f.title}</strong></button>})}</div>:<p className="club-note">{empty}</p>
+ return <div className="profile">
+ <div className="who"><Avatar hash={value.avatar} name={value.name} size={72}/><div><h3>{value.name}</h3><span className="sub">寫過 {value.reviewCount} 則具名心得</span></div></div>
+ <div className="stats" role="tablist">{sections.map(s=><button key={s} role="tab" aria-selected={s===section} onClick={()=>onSection(s)}><b>{counts[s]}</b><span>{s==='提名'?'部提名':s==='評分'?'部評分':'輪投票'}</span></button>)}</div>
+ <div className="panel" key={section} role="tabpanel">
+ {section==='提名'&&shelf(value.nominations.map(film=>({film})),'還沒有提名電影。')}
+ {section==='評分'&&shelf(value.ratings,'還沒有具名評分。')}
+ {section==='投票'&&(rounds.length?rounds.map(picks=>{const r=picks[0];return <div className="vote-log" key={r.round}><p><strong>{r.parent?'平票對決':r.extra?'限定對決':'電影投票'}</strong>{r.status==='open'&&<em>進行中</em>}<time>{new Date(r.started).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'})}</time></p>{shelf(picks.map(p=>({film:p.film})),'')}</div>}):<p className="club-note">還沒有投票紀錄。</p>)}
+ </div>
+ </div>
 }
 function Voters({id,count,extra}:{id:number,count:number,extra:boolean}){
  const [expanded,setExpanded]=useState(false),[message,setMessage]=useState('')
@@ -99,9 +144,12 @@ useEffect(()=>{
  return()=>clearTimeout(timer)
 },[open,round.deadline])
 const closer=useRef<ReturnType<typeof setTimeout>>(undefined),[leaving,Leave]=useState(false)
+const [who,Who]=useState(0),[club,Club]=useState(false),[section,Section]=useState<Section>('提名'),[back,Back]=useState(0)
+function openMember(id:number){Who(id);Section('提名');show('成員資料')}
+function openFilm(f:FilmData){show('電影詳情',f);Back(who)}
 function show(m='',f:Partial<FilmData>={}){
  clearTimeout(closer.current);E('')
- const swap=()=>{Leave(false);Select([]);M(m);F(f);A([]);Q('')}
+ const swap=()=>{Back(0);Leave(false);Select([]);M(m);F(f);A([]);Q('')}
  if(m||!modal||calm())return swap()
  Leave(true);closer.current=setTimeout(swap,180)
 }
@@ -115,7 +163,7 @@ async function act(action:string,extra:object={}){
  if(!res.ok){E(d.error);R(n=>n+1);return}
  if(action==='discordAdd'||action==='discordRemove'){R(n=>n+1);return true}
  if(action==='logout')setDraft(null)
- if(action==='logout'){seen.current=[];M('');D(blank);H(false);L('login')}
+ if(action==='logout'){seen.current=[];M('');D(blank);H(false);Club(false);L('login')}
  if(action==='cast'||action==='login'||action==='join'||action==='change'||action==='google'){
  const check=await apiFetch('/api?extra='+Number(isSpecial),{cache:'no-store'})
  const current=await check.json() as Data
@@ -127,7 +175,7 @@ async function act(action:string,extra:object={}){
  R(n=>n+1)
  }catch{E('連線失敗，請再試一次')}finally{B(false)}
 }
-const view=history?'history':extra?'duel':'vote',wall=useFlip(view)
+const view=club?'club':history?'history':extra?'duel':'vote',wall=useFlip(view)
 const [finding,Find]=useState(false),[retry,Retry]=useState(0)
 const own=data.reviews.find(r=>r.film===film.id&&r.member===me?.id)
 useEffect(()=>{
@@ -167,25 +215,26 @@ const login=data.googleOnly===undefined?<div className="login"><h2>進入放映�
 {mode==='login'?<input required type="password" name="password" autoComplete="current-password" placeholder="密碼" aria-label="密碼"/>:newPassword}
 <button className="gold" disabled={busy}>{busy?'處理中…':mode==='join'?'註冊':'登入'}</button></form>
 {error&&<p role="alert">{error}</p>}</div>
-function tab(special:boolean,archive=false){
- const place=(h:boolean,e:boolean)=>h?2:e?1:0
- Way(Math.sign(place(archive,special)-place(history,extra)))
- H(archive)
+function tab(special:boolean,archive=false,members=false){
+ const place=(h:boolean,e:boolean,c:boolean)=>c?3:h?2:e?1:0
+ Way(Math.sign(place(archive,special,members)-place(history,extra,club)))
+ H(archive);Club(members)
  if(special!==extra){const last=seen.current[Number(special)]
  D(old=>last&&last.me?.id===old.me?.id?last:{...blank,me:old.me,googleOnly:old.googleOnly,users:old.users,films:old.films});Extra(special)}
 }
-return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div className="tabs"><button className={!history&&!extra?'active':''} onClick={()=>tab(false)}><Ticket/>電影投票</button><button className={extra?'active':''} onClick={()=>tab(true)}>限定對決</button><button className={history?'active':''} onClick={()=>tab(false,true)}><Popcorn/>已看片單</button><TabLine at={view}/></div>
+const duel=!club&&!history&&(extra||tie||pending)
+return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div className="tabs"><button className={!history&&!extra&&!club?'active':''} onClick={()=>tab(false)}><Ticket/>電影投票</button><button className={extra?'active':''} onClick={()=>tab(true)}>限定對決</button><button className={history?'active':''} onClick={()=>tab(false,true)}><Popcorn/>已看片單</button>{me&&<button className={club?'active':''} onClick={()=>tab(false,false,true)}><UsersRound/>成員</button>}<TabLine at={view}/></div>
 <button className="user" onClick={()=>me?show('我的帳號'):document.querySelector('.login')?.scrollIntoView({behavior:'smooth',block:'center'})}>{me?<Avatar hash={me.avatar} name={me.name} size={22}/>:<UserRound/>}{me?.name||'登入'}</button></nav></header>
- <main className={!history&&(extra||tie||pending)?'duel-page':''}>{!history&&(extra||tie||pending)&&<div className="duel-atmosphere" aria-hidden="true">{Array.from({length:40},(_,i)=><i key={i} style={{'--x':(i%2?84+(i*7)%16:(i*7)%16)+'%','--delay':(-i*.73)+'s','--duration':(3.8+(i%7)*.51)+'s','--sz':(1.5+i%4)+'px','--drift':(i%2?-1:1)*(24+(i%5)*11)+'px'} as React.CSSProperties}/>)}</div>}<section className={!history&&(extra||tie||pending)?'duel-hero':''}><div className="scene" aria-hidden="true"/>{!history&&(extra||tie||pending)&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':(i%2?90+(i*7)%10:(i*7)%10)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro" key={view} style={{'--way':way} as React.CSSProperties}><small>{history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
-<Headline text={history?'放映回顧':closed?'票選結果':pending?'平票待裁決':tie?'平票對決':extra?'限定對決':'這週看什麼？'}/>
-{!history&&(open||closed)&&round.screening&&<p className="screenDate">預定觀影　{when}（台灣時間）</p>}
-{!history&&(open||closed)&&<p>{closed?'《'+winner?.title+'》 · '+people(round.winner).length+' 票':(single?'每人限選一部':'可選多部')+'，按「送出投票」才計票。'}</p>}
-{!history&&open&&round.deadline&&<p className="due">截止時間　{taipei(round.deadline).replace('T',' ')}（台灣時間）</p>}
+ <main className={duel?'duel-page':''}>{duel&&<div className="duel-atmosphere" aria-hidden="true">{Array.from({length:40},(_,i)=><i key={i} style={{'--x':(i%2?84+(i*7)%16:(i*7)%16)+'%','--delay':(-i*.73)+'s','--duration':(3.8+(i%7)*.51)+'s','--sz':(1.5+i%4)+'px','--drift':(i%2?-1:1)*(24+(i%5)*11)+'px'} as React.CSSProperties}/>)}</div>}<section className={duel?'duel-hero':''}><div className="scene" aria-hidden="true"/>{duel&&<div className="embers" aria-hidden="true">{Array.from({length:18},(_,i)=><i key={i} style={{'--x':(i%2?90+(i*7)%10:(i*7)%10)+'%','--delay':(-i*.71)+'s','--duration':(3+(i%5)*.8)+'s','--sz':(2+i%4)+'px'} as React.CSSProperties}/>)}</div>}<div className="intro" key={view} style={{'--way':way} as React.CSSProperties}><small>{club?'CSSLAB MEMBERS':history?'SCREENING ARCHIVE':'CSSLAB CINEMA'}</small>
+<Headline text={club?'放映室成員':history?'放映回顧':closed?'票選結果':pending?'平票待裁決':tie?'平票對決':extra?'限定對決':'這週看什麼？'}/>
+{!history&&!club&&(open||closed)&&round.screening&&<p className="screenDate">預定觀影　{when}（台灣時間）</p>}
+{!history&&!club&&(open||closed)&&<p>{closed?'《'+winner?.title+'》 · '+people(round.winner).length+' 票':(single?'每人限選一部':'可選多部')+'，按「送出投票」才計票。'}</p>}
+{!history&&!club&&open&&round.deadline&&<p className="due">截止時間　{taipei(round.deadline).replace('T',' ')}（台灣時間）</p>}
 
-{!history&&round.status==='empty'&&<p>無人投票，電影已保留在預選池。</p>}
-{me&&!history&&<div className="row"> {admin&&closed&&winner&&<button className="gold" onClick={()=>show('加入已看片單',winner)}>加入已看片單</button>}{!extra&&<button className="gold" onClick={()=>show('提名電影')}><Plus/>提名電影</button>}{admin&&<button onClick={()=>show('管理投票')}><Settings2/>{extra?(open||closed||pending?'管理對決':'發起限定對決'):'管理投票'}</button>}</div>}
+{!history&&!club&&round.status==='empty'&&<p>無人投票，電影已保留在預選池。</p>}
+{me&&!history&&!club&&<div className="row"> {admin&&closed&&winner&&<button className="gold" onClick={()=>show('加入已看片單',winner)}>加入已看片單</button>}{!extra&&<button className="gold" onClick={()=>show('提名電影')}><Plus/>提名電影</button>}{admin&&<button onClick={()=>show('管理投票')}><Settings2/>{extra?(open||closed||pending?'管理對決':'發起限定對決'):'管理投票'}</button>}</div>}
 </div></section>
-{!me?login:<>
+{!me?login:club?<Members films={films} me={me.id} onPick={openMember}/>:<>
 {!history&&pending&&<div className="myfilms">對決平票，{admin?'請到管理投票選出勝片':'等待管理員選出勝片'}。</div>}
 {!history&&closed&&winner&&<article className="victory">
 <button onClick={()=>show('電影詳情',winner)}>{winner.poster?<img src={winner.poster.replace('/poster/small/','/poster/medium/').replace('100x100bb','600x600bb')} alt={winner.title}/>:<Film/>}</button>
@@ -199,7 +248,7 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
  {error&&<span role="alert">{error}</span>}</div>
  <button type="button" className="gold" disabled={busy||!dirty} onClick={()=>act('cast',{ids})}>{busy?'處理中…':dirty&&!ids.length?'撤回投票':'送出投票'}</button>
 </div>}
- {!(extra&&!open&&!closed&&!pending)&&<div key={view} ref={wall} className={'wall '+(!history&&(extra||tie||pending)?'duel-wall':'')}>{ordered.filter(f=>history||!closed||f.id!==winner?.id).map(f=>{
+ {!(extra&&!open&&!closed&&!pending)&&<div key={view} ref={wall} className={'wall '+(duel?'duel-wall':'')}>{ordered.filter(f=>history||!closed||f.id!==winner?.id).map(f=>{
  const canVote=!history&&open&&(!tie||!!f.eligible)
  const chosen=!history&&ids.includes(f.id)
  return <div key={f.id} data-id={f.id} className={'tile '+(chosen?'chosen':'')}>
@@ -211,18 +260,20 @@ return <><header><nav><strong><Clapperboard/>CSSLAB電影會</strong><div classN
  {history&&<time>{dateLabel(f.watched)} {f.watchTime}</time>}</div>})}</div>}</>}
 {me&&!modal&&(!open||history)&&error&&<p role="alert">{error}</p>}
 </main>
-{modal&&<div className={'shade '+(leaving?'leaving':'')} inert={leaving} onClick={e=>{if(e.target===e.currentTarget&&!busy)show()}}><div key={modal} ref={grow} className={'dialog '+(modal==='電影詳情'?'wide':'')} role="dialog" aria-modal="true"><div className="bar"><h2>{modal}</h2><button aria-label="關閉" disabled={busy} onClick={()=>show()}><X/></button></div>
-{modal==='投票者名單'&&<div style={{maxHeight:'55vh',overflowY:'auto'}}><h3>{film.title} · {people(Number(film.id)).length} 票</h3>{people(Number(film.id)).map((v,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:12,padding:'10px 0',borderBottom:'1px solid rgba(255,255,255,.09)'}}><Avatar hash={v.avatar} name={v.name} size={36}/><span>{v.name||'投票者'}</span></div>)}</div>}
+{modal&&<div className={'shade '+(leaving?'leaving':'')} inert={leaving} onClick={e=>{if(e.target===e.currentTarget&&!busy)show()}}><div key={modal} ref={grow} className={'dialog '+(modal==='電影詳情'?'wide':modal==='成員資料'?'wide member':'')} role="dialog" aria-modal="true"><div className="bar"><h2>{modal}</h2><button aria-label="關閉" disabled={busy} onClick={()=>show()}><X/></button></div>
+{modal==='成員資料'&&<MemberPage key={who} id={who} films={films} section={section} onSection={Section} onFilm={openFilm}/>}
+{modal==='電影詳情'&&!!back&&<button className="back" onClick={()=>{Who(back);show('成員資料')}}><ArrowLeft size={16}/>回到成員資料</button>}
+{modal==='投票者名單'&&<div style={{maxHeight:'55vh',overflowY:'auto'}}><h3>{film.title} · {people(Number(film.id)).length} 票</h3>{people(Number(film.id)).map((v,i)=><div key={i} style={{display:'flex',alignItems:'center',gap:12,padding:'10px 0',borderBottom:'1px solid rgba(255,255,255,.09)'}}><Avatar hash={v.avatar} name={v.name} size={36}/><button className="name-link" onClick={()=>openMember(v.uid)}>{v.name||'投票者'}</button></div>)}</div>}
 {modal==='電影詳情'&&films.filter(f=>f.id===film.id).map(f=>{const reviews=data.reviews.filter(r=>r.film===f.id),rated=reviews.filter(r=>r.score),avg=rated.length?(rated.reduce((a,r)=>a+Number(r.score),0)/rated.length/2).toFixed(1):'',v=people(f.id),term=encodeURIComponent(f.title+' '+f.year)
 return <div className="info" key={f.id}>
 <div className="bar"><h3>{f.title} <span>{f.year}</span></h3> {history?<b>{avg?'★ '+avg+' / 5 · '+rated.length+' 人評分':'尚無評分'}</b>:<b>{closed&&winner?.id===f.id?'★ 勝出　':''}{v.length} 票</b>}</div>
-<p className="director">導演　{f.director||"待補"}</p><span>{history?'觀影時間　'+dateLabel(f.watched)+' '+(f.watchTime||''):f.name+' 提名'}</span>
+<p className="director">導演　{f.director||"待補"}</p><span>{history&&'觀影時間　'+dateLabel(f.watched)+' '+(f.watchTime||'')+'　·　'}<button className="name-link" onClick={()=>openMember(f.author)}>{f.name}</button> 提名</span>
 <details><summary>{f.summary}</summary><p>{f.summary}</p></details>
 {f.original&&f.original!==f.summary&&<details className="original"><summary>查看英文原文</summary><p lang="en">{f.original}</p></details>}
 {video(f.trailer)&&<iframe className="preview" title={f.title+' 預告'} src={'https://www.youtube-nocookie.com/embed/'+video(f.trailer)} allow="encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/>}
 <div className="row"><a href={f.trailer||'https://www.youtube.com/results?search_query='+term+'+官方預告'} target="_blank" rel="noreferrer"><Play/>{f.trailer?'在 YouTube 開啟':'搜尋預告'}</a><a target="_blank" rel="noreferrer" href={f.link.includes('imdb.com/')?f.link:'https://www.imdb.com/find/?q='+term+'&s=tt'}>IMDb</a>{f.link.includes('apple.com/')&&<a target="_blank" rel="noreferrer" href={f.link}>Apple TV</a>}{admin&&<button onClick={()=>show('編輯電影',f)}>編輯</button>}</div>
 
- {history&&<div className="reviews"><div className="bar"><strong>觀影心得</strong><button className="gold" onClick={()=>show('評分與心得',f)}>{reviews.some(r=>r.member===me?.id)?'修改我的評論':'評分／寫心得'}</button></div>{reviews.map((r,i)=><div key={r.member??'anonymous-'+i} className="review"><div style={{display:'flex',alignItems:'center',gap:8}}>{r.anonymous!==1&&<Avatar hash={r.avatar} name={r.name} size={24}/>}<b>{r.name}{r.anonymous===1&&r.member===me?.id?'（你）':''}</b> {r.score&&<span>★ {r.score/2}</span>}</div>{r.body&&<p>{r.body}</p>}</div>)}</div>}
+ {history&&<div className="reviews"><div className="bar"><strong>觀影心得</strong><button className="gold" onClick={()=>show('評分與心得',f)}>{reviews.some(r=>r.member===me?.id)?'修改我的評論':'評分／寫心得'}</button></div>{reviews.map((r,i)=><div key={r.member??'anonymous-'+i} className="review"><div style={{display:'flex',alignItems:'center',gap:8}}>{r.anonymous!==1&&<Avatar hash={r.avatar} name={r.name} size={24}/>}{r.anonymous!==1&&r.member?<button className="name-link" onClick={()=>openMember(r.member!)}>{r.name}</button>:<b>{r.name}{r.anonymous===1&&r.member===me?.id?'（你）':''}</b>} {r.score&&<span>★ {r.score/2}</span>}</div>{r.body&&<p>{r.body}</p>}</div>)}</div>}
 {admin&&<div className="row tools">{history&&<button onClick={()=>show('修改觀影時間',f)}>修改觀影時間</button>}{closed&&winner?.id===f.id&&<button onClick={()=>show('加入已看片單',f)}>加入已看片單</button>}<button className="danger" disabled={busy} onClick={()=>{if(confirm('確定刪除《'+f.title+'》？電影會從一般投票與限定對決一併移除，其票數不再計入。'))act('remove',{id:f.id})}}>刪除電影</button></div>}
 </div>})}
 {(modal==='加入已看片單'||modal==='修改觀影時間')&&<form onSubmit={e=>{e.preventDefault();act(film.watched?'redate':'watch',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>

@@ -260,7 +260,20 @@ export async function GET(req:Request){
   return profile?reply(profile):fail('找不到這位成員')
  }
  const [films,round,votes,users,reviews]=await env.DB!.batch([
- q(`SELECT p.*,${displayName} AS name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
+ q(`WITH current_round AS MATERIALIZED (
+  SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1
+ ), vote_totals AS MATERIALIZED (
+  SELECT c.film,count(*) AS n FROM choices c JOIN pool candidate ON candidate.id=c.film
+  WHERE c.round=(SELECT parent FROM current_round) AND candidate.removed=0 AND candidate.watched IS NULL
+  GROUP BY c.film
+ ), leaders AS MATERIALIZED (
+  SELECT film FROM vote_totals WHERE n=(SELECT max(n) FROM vote_totals)
+ )
+ SELECT p.*,${displayName} AS name,
+  (r.subset IS NULL OR p.id IN (SELECT value FROM json_each(r.subset)))
+  AND (r.parent IS NULL OR p.id IN (SELECT film FROM leaders)) AS eligible
+ FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id
+ LEFT JOIN current_round r ON 1=1 WHERE p.removed=0 ORDER BY p.watched DESC,p.id DESC`),
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
  q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member,b.member AS _uid,g.email AS _email,"+displayName+" AS name FROM choices b JOIN rounds r ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
  q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),

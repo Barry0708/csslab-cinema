@@ -93,3 +93,18 @@ html,body{overflow-x:clip}html:has(.shade){overflow:hidden}body:has(.shade){over
 .dialog .stats button:active{transform:none}
 
 .discord-settings{border-block:1px solid #ffffff22;padding:18px 0;margin:12px 0}.discord-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px}.discord-switch-row strong{color:#ffad65;font-size:1.1rem}.discord-switch-row p{margin:6px 0}.discord-switch-row button.discord-switch{width:48px;min-width:48px;height:26px;padding:3px;border:0;border-radius:30px;background:#555;display:flex;align-items:center;justify-content:flex-start}.discord-switch-row button.discord-switch[aria-checked=true]{background:#ffad65;justify-content:flex-end}.discord-switch span{display:block;width:20px;height:20px;background:white;border-radius:50%}.discord-settings details{margin-top:12px}
+
+/* Discord settings: independent of the homepage hero and film summaries. */
+.dialog .discord-settings{display:block;width:100%;min-width:0;min-height:0;background:none;overflow:visible}
+.discord-settings .discord-switch-row>div{flex:1;min-width:0}
+.discord-settings .discord-switch-row strong{display:block;letter-spacing:0}
+.discord-settings .discord-switch-row button.discord-switch{flex:none;margin:0}
+.discord-settings>p{font-size:14px;margin:8px 0;color:#bcb9b9}
+.dialog .discord-settings details>summary,.dialog .discord-settings details[open]>summary{display:list-item;font-size:15px;color:#ffab62;overflow:visible;cursor:pointer}
+.dialog .discord-settings details[open]>summary:after{content:none}
+.discord-settings .discord-channel strong{font-size:16px;letter-spacing:0}
+.discord-settings .discord-channel .row{flex-wrap:wrap}
+.discord-settings .discord-channel button{margin:0;font-size:14px}
+.discord-settings form{display:grid;gap:8px;margin-top:16px}
+.discord-settings form input{width:100%;min-width:0}
+.discord-settings form button{margin:0}

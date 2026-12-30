@@ -46,36 +46,22 @@ async function ensureAvatarStorage(){
   return true
  }catch{return false}
 }
-// Replies and reactions are optional in the same way: reviews still load without them.
+// Feedback schema is installed by the D1 migration during deployment.
 const reactionSet=['👍','❤️','😂','😮','😢']
-let feedbackReady=false
-async function ensureFeedbackStorage(){
- if(feedbackReady)return true
- try{
-  await env.DB!.batch([
-  q('CREATE TABLE IF NOT EXISTS review_reactions (film INTEGER NOT NULL,author INTEGER NOT NULL,member INTEGER NOT NULL,emoji TEXT NOT NULL,PRIMARY KEY(film,author,member,emoji))'),
-  q('CREATE TABLE IF NOT EXISTS review_replies (id INTEGER PRIMARY KEY AUTOINCREMENT,film INTEGER NOT NULL,author INTEGER NOT NULL,member INTEGER NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL)'),
-  // Same cache version as reviews, so every open page picks up the change.
-  ...['review_reactions','review_replies'].flatMap(t=>['insert','delete'].map(e=>q(`CREATE TRIGGER IF NOT EXISTS cache_${t}_${e} AFTER ${e.toUpperCase()} ON ${t} BEGIN UPDATE cache_versions SET version=version+1 WHERE kind='meta'; END`)))])
-  feedbackReady=true
-  return true
- }catch{return false}
-}
 type ReplyRow={review:number,id:number,member:number,name:string,email:string|null,body:string,created:string,author:number,hidden:number}
 // Feedback is keyed by the review's rowid, which says nothing about who wrote an anonymous review.
 // An author answering under their own anonymous review stays anonymous there too.
-async function feedback(me:number,avatar:(id:number,email:string|null)=>Promise<string|null>){
- if(!await ensureFeedbackStorage())return null
+async function feedback(film:number,me:number,avatar:(id:number,email:string|null)=>Promise<string|null>){
  try{
   const [reactions,replies]=await env.DB!.batch([
-  q('SELECT r.rowid AS review,x.emoji,x.member,'+displayName+' AS name FROM review_reactions x JOIN reviews r ON r.film=x.film AND r.member=x.author JOIN members m ON m.id=x.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY x.rowid'),
-  q('SELECT r.rowid AS review,x.id,x.member,'+displayName+' AS name,g.email AS email,x.body,x.created,(x.member=x.author) AS author,(x.member=x.author AND r.anonymous=1) AS hidden FROM review_replies x JOIN reviews r ON r.film=x.film AND r.member=x.author JOIN members m ON m.id=x.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY x.id')])
+  q('SELECT r.rowid AS review,x.emoji,x.member,'+displayName+' AS name FROM review_reactions x JOIN reviews r ON r.film=x.film AND r.member=x.author JOIN members m ON m.id=x.member LEFT JOIN google_accounts g ON g.member=m.id WHERE x.film=? ORDER BY x.rowid',film),
+  q('SELECT r.rowid AS review,x.id,x.member,'+displayName+' AS name,g.email AS email,x.body,x.created,(x.member=x.author) AS author,(x.member=x.author AND r.anonymous=1) AS hidden FROM review_replies x JOIN reviews r ON r.film=x.film AND r.member=x.author JOIN members m ON m.id=x.member LEFT JOIN google_accounts g ON g.member=m.id WHERE x.film=? ORDER BY x.id',film)])
   const liked=reactions.results as {review:number,emoji:string,member:number,name:string}[]
   const answers=await Promise.all((replies.results as ReplyRow[]).map(async x=>({review:x.review,id:x.id,member:x.hidden?null:x.member,name:x.hidden?'匿名作者':x.name,avatar:x.hidden?null:await avatar(x.member,x.email),body:x.body,created:x.created,author:!!x.author,mine:x.member===me})))
   return (review:number)=>({
    reactions:reactionSet.map(emoji=>{const who=liked.filter(x=>x.review===review&&x.emoji===emoji);return {emoji,names:who.map(x=>x.name),mine:who.some(x=>x.member===me)}}),
    replies:answers.filter(x=>x.review===review).map(({review:_,...x})=>x)})
- }catch{feedbackReady=false;return null}
+ }catch{return null}
 }
 export async function member(req:Request){
  const key=cookie(req,'club')
@@ -302,6 +288,16 @@ export async function GET(req:Request){
   const profile=await memberProfile(Number(params.get('member'))||0)
   return profile?reply(profile):fail('找不到這位成員')
  }
+ if(params.has('feedback')){
+  const film=Number(params.get('feedback'))
+  if(!Number.isSafeInteger(film)||film<1)return fail('找不到電影')
+  const rows=await q('SELECT rowid AS id FROM reviews WHERE film=? AND EXISTS (SELECT 1 FROM pool WHERE id=? AND watched IS NOT NULL AND removed=0)',film,film).all<{id:number}>()
+  const avatarMap=new Map<number,string>()
+  if(await ensureAvatarStorage())for(const a of (await q('SELECT member,hash FROM member_avatars').all<{member:number,hash:string}>()).results)avatarMap.set(a.member,a.hash)
+  const respond=await feedback(film,me.id,async(id,email)=>avatarMap.get(id)||await gravatarHash(email))
+  if(!respond)return reply({error:'回覆與表情暫時無法讀取'},503)
+  return reply({feedback:Object.fromEntries(rows.results.map(r=>[r.id,respond(r.id)]))})
+ }
  const archive=params.get('archive')!=='0'
  const versions=await q('SELECT kind,version FROM cache_versions').all<{kind:string,version:number}>()
  const version=Object.fromEntries(versions.results.map(r=>[r.kind,r.version]))
@@ -332,8 +328,7 @@ export async function GET(req:Request){
  if(await ensureAvatarStorage()){
   try{for(const a of (await q('SELECT member,hash FROM member_avatars').all<{member:number,hash:string}>()).results)avatarMap.set(a.member,a.hash)}catch{avatarReady=false}
  }
- const respond=poll||!archive?null:await feedback(me.id,async(id,email)=>avatarMap.get(id)||await gravatarHash(email))
- const safeReviews=await Promise.all((reviews.results as Record<string,unknown>[]).map(async({_email,_id,...r})=>({...r,...(respond?{id:Number(_id),...respond(Number(_id))}:{}),avatar:r.anonymous?null:(avatarMap.get(Number(r.member))||await gravatarHash(typeof _email==='string'?_email:null))})))
+ const safeReviews=await Promise.all((reviews.results as Record<string,unknown>[]).map(async({_email,_id,...r})=>({...r,id:Number(_id),avatar:r.anonymous?null:(avatarMap.get(Number(r.member))||await gravatarHash(typeof _email==='string'?_email:null))})))
  const safeVotes=await Promise.all((votes.results as Record<string,unknown>[]).map(async({_uid,_email,...v})=>({...v,uid:Number(_uid),avatar:avatarMap.get(Number(_uid))||await gravatarHash(typeof _email==='string'?_email:null)})))
  if(poll)return reply({me,version,round:round.results[0]||{},votes:safeVotes})
  const discord=me.id===1?await discordList():{channels:[]}
@@ -478,11 +473,10 @@ export async function POST(req:Request){
  }
  if(action==='erase'){
  await q('DELETE FROM reviews WHERE film=? AND member=?',id,me.id).run()
- if(await ensureFeedbackStorage())await env.DB!.batch([q('DELETE FROM review_reactions WHERE film=? AND author=?',id,me.id),q('DELETE FROM review_replies WHERE film=? AND author=?',id,me.id)])
+ await env.DB!.batch([q('DELETE FROM review_reactions WHERE film=? AND author=?',id,me.id),q('DELETE FROM review_replies WHERE film=? AND author=?',id,me.id)])
  return reply({})
  }
  if(['react','reply','unreply'].includes(action)){
-  if(!await ensureFeedbackStorage())return fail('回覆與表情暫時無法使用，其他功能不受影響')
   if(action==='unreply'){
    const result=await q('DELETE FROM review_replies WHERE id=? AND (member=? OR ?=1)',id,me.id,me.id).run()
    return result.meta.changes?reply({}):fail('這則回覆已刪除')

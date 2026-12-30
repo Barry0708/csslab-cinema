@@ -50,6 +50,18 @@ function Reviewer({review:r,me,size,onPick}:{review:Review,me?:number,size:numbe
  if(r.anonymous===1||!r.member)return <strong className="name">{r.name}{r.member&&r.member===me?'（你）':''}</strong>
  return <><Avatar hash={r.avatar} name={r.name} size={size}/><button className="name-link" onClick={()=>onPick(r.member!)}>{r.name}</button></>
 }
+function ReviewEntries({film,reviews,me,admin,onPick}:{film:number,reviews:Review[],me?:number,admin:boolean,onPick:(id:number)=>void}){
+ const [items,Items]=useState<Record<number,{reactions:Reaction[],replies:Reply[]}>>({}),[error,ErrorMessage]=useState(false)
+ const generation=useRef(0)
+ async function refresh(){
+  const current=++generation.current
+  try{const response=await apiFetch('/api?feedback='+film,{cache:'no-store'});if(!response.ok)throw Error();const data=await response.json() as {feedback:Record<number,{reactions:Reaction[],replies:Reply[]}>};if(current===generation.current){Items(data.feedback);ErrorMessage(false)}}
+  catch{if(current===generation.current)ErrorMessage(true)}
+ }
+ const reviewIds=reviews.map(r=>r.id).join(',')
+ useEffect(()=>{void refresh();return()=>{generation.current++}},[film,reviewIds])
+ return <>{error&&<p role="alert">無法讀取回覆與表情，請重新開啟電影。</p>}{reviews.map((r,i)=><div key={r.id??r.member??'anonymous-'+i} className="review"><div className="by"><Reviewer review={r} me={me} size={32} onPick={onPick}/>{r.score&&<span>給 {r.score/2} 星</span>}</div><p>{r.body}</p>{!error&&r.id!==undefined&&items[r.id]&&<Feedback review={{...r,...items[r.id]}} own={r.member===me} admin={admin} onMember={onPick} onChange={()=>void refresh()}/>}</div>)}</>
+}
 function Members({films,me,onPick}:{films:FilmData[],me:number,onPick:(id:number)=>void}){
  const {value,failed}=useApi<{members:MemberRow[]}>('/api?members=1','members')
  if(!value)return <p className="club-note" role="status">{failed?'讀取失敗，請切換分頁後再試':'讀取中…'}</p>
@@ -326,7 +338,7 @@ return <div className="info" key={f.id}>
  {f.watched&&<><div role="group" className="ratings" aria-label="評分"><div className="bar"><h4>評分</h4><button className="gold" onClick={()=>show('評分與心得',f)}>{mineReview?'修改我的評論':'評分／寫心得'}</button></div>
  {avg?<div className="score"><p className="average"><b>★ {avg}</b><span>滿分 5 · {rated.length} 人評分</span></p><ul>{rated.map((r,i)=><li key={r.member??'anonymous-'+i}><Reviewer review={r} me={me?.id} size={22} onPick={openMember}/><b>★ {Number(r.score)/2}</b></li>)}</ul></div>:<p className="club-note">還沒有人評分。</p>}</div>
  <div role="group" className="reviews" aria-label="觀影心得"><div className="bar"><h4>觀影心得 {!!written.length&&<em>{written.length}</em>}</h4></div>
- {written.map((r,i)=><div key={r.id??r.member??'anonymous-'+i} className="review"><div className="by"><Reviewer review={r} me={me?.id} size={32} onPick={openMember}/>{r.score&&<span>給 {r.score/2} 星</span>}</div><p>{r.body}</p><Feedback review={r} own={r.member===me?.id} admin={admin} onMember={openMember} onChange={()=>R(n=>n+1)}/></div>)}{!written.length&&<p className="club-note">還沒有人寫心得。</p>}</div></>}
+ {!!written.length&&<ReviewEntries key={f.id} film={f.id} reviews={written} me={me?.id} admin={admin} onPick={openMember}/>}{!written.length&&<p className="club-note">還沒有人寫心得。</p>}</div></>}
 {admin&&<div className="row tools">{f.watched&&<button onClick={()=>show('修改觀影時間',f)}>修改觀影時間</button>}{closed&&winner?.id===f.id&&<button onClick={()=>show('加入已看片單',f)}>加入已看片單</button>}<button className="danger" disabled={busy} onClick={()=>{if(confirm('確定刪除《'+f.title+'》？電影會從一般投票與限定對決一併移除，其票數不再計入。'))act('remove',{id:f.id})}}>刪除電影</button></div>}
 </div>})}
 {(modal==='加入已看片單'||modal==='修改觀影時間')&&<form onSubmit={e=>{e.preventDefault();act(film.watched?'redate':'watch',{id:film.id,...Object.fromEntries(new FormData(e.currentTarget))})}}>

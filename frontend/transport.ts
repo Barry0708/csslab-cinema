@@ -11,3 +11,9 @@ export async function apiFetch(path:string,options:RequestInit={}){
  if(next!==null){writeClubSession(next)}
  return res
 }
+
+export function liveSocket(){
+ const token=readClubSession();if(!token||! /^[0-9a-f]{64}$/.test(token))return null
+ const url=new URL('/live',(window as any).CSSLAB_API);url.protocol=url.protocol==='https:'?'wss:':'ws:'
+ return new WebSocket(url,['csslab-live','auth.'+token])
+}

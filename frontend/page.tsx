@@ -1,13 +1,13 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
 import {calm,useFlip,TabLine,Count,Headline,sparks,hop,grow} from './motion'
-import {apiFetch} from './transport'
+import {apiFetch,liveSocket} from './transport'
 import {translateToZhTw,hasChinese} from './translation'
 import {ShieldCheck,Clapperboard,Ticket,Popcorn,Plus,X,KeyRound,MonitorSmartphone,MailOpen,UserRound,Film,Play,Search,Copy,Check,Settings2,UsersRound,ArrowLeft} from 'lucide-react'
 type FilmData={author:number,watchTime?:string,original?:string,director?:string,eligible?:number,id:number,title:string,year:string,summary:string,poster:string,link:string,trailer:string,name:string,watched:string}
  type User={id:number,name:string,active:number,legacy?:number,account?:string|null,avatar?:string|null,hasCustomAvatar?:boolean}
 type Review={film:number,member:number|null,name:string,score:number|null,body:string,anonymous?:number,avatar?:string|null}
-type Data={googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
+type Data={version?:{meta:number,votes:number},unchanged?:boolean,discordEnabled?:boolean,googleOnly?:boolean,linked?:boolean,channels?:{id:string,name:string}[],discordError?:string,reviews:Review[],me?:User,films:FilmData[],votes:{film:number,uid:number,name:string,member:number,avatar?:string|null}[],round:{id:number,status:string,ended?:string,showtime?:string,screening?:string,parent?:number,deadline?:string|null,winner:number},users:User[]}
 const blank={reviews:[],films:[],votes:[],round:{id:0,status:'',winner:0},users:[]}
 function taipei(value?:string|null){
  return value?new Date(Date.parse(value)+28800000).toISOString().slice(0,16):''
@@ -28,12 +28,16 @@ function VoteFaces({votes,onMore}:{votes:{name?:string,avatar?:string|null}[],on
 type Person={id:number,name:string,avatar?:string|null}
 type MemberRow=Person&{nominations:number,reviews:number}
 type Vote={round:number,status:string,started:string,parent:number|null,extra:number,film:number}
-type Profile=Person&{nominations:number[],ratings:{film:number,score:number}[],reviewCount:number,votes:Vote[]}
+type Profile=Person&{nominations:number[],ratings:{film:number,score:number}[],reviewCount:number}
+const profileCache=new Map<string,unknown>()
+const voteHistoryCache=new Map<string,{votes:Vote[],next:number|null}>()
 function useApi<T>(path:string,key:keyof T){
  const [value,setValue]=useState<T>(),[failed,setFailed]=useState(false)
  useEffect(()=>{
  let live=true
- apiFetch(path,{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as T;if(d[key]===undefined)throw Error();if(live)setValue(d)}).catch(()=>{if(live)setFailed(true)})
+ const cached=profileCache.get(path) as T|undefined
+ if(cached){setValue(cached);return}
+ apiFetch(path,{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as T;if(d[key]===undefined)throw Error();if(live){profileCache.set(path,d);setValue(d)}}).catch(()=>{if(live)setFailed(true)})
  return()=>{live=false}
  },[path])
  return {value,failed}
@@ -59,9 +63,18 @@ const sections=['提名','評分','投票'] as const
 type Section=typeof sections[number]
 function MemberPage({id,films,section,onSection,onFilm}:{id:number,films:FilmData[],section:Section,onSection:(s:Section)=>void,onFilm:(f:FilmData)=>void}){
  const {value,failed}=useApi<Profile>('/api?member='+id,'nominations')
+ const [pages,Pages]=useState<Vote[]>([]),[next,Next]=useState<number|null>(null),[loaded,Loaded]=useState(false),[loading,Loading]=useState(false),[voteError,VoteError]=useState(false)
+ const pending=useRef(false),generation=useRef(0)
+ async function loadVotes(before:number|null=null){
+ if(pending.current)return;pending.current=true;Loading(true);VoteError(false);const g=generation.current
+ const path='/api?memberVotes='+id+(before?'&before='+before:'')
+ try{let page=voteHistoryCache.get(path);if(!page){const res=await apiFetch(path,{cache:'no-store'});if(!res.ok)throw Error();page=await res.json() as {votes:Vote[],next:number|null};if(!Array.isArray(page.votes))throw Error();if(g===generation.current)voteHistoryCache.set(path,page)}if(g===generation.current){Pages(old=>before?[...old,...page!.votes]:page!.votes);Next(page.next);Loaded(true)}}catch{if(g===generation.current)VoteError(true)}finally{if(g===generation.current){pending.current=false;Loading(false)}}
+ }
+ useEffect(()=>{if(section==='投票'&&!loaded)loadVotes()},[section,loaded])
+ useEffect(()=>()=>{generation.current++;pending.current=false},[])
  if(!value)return <p role="status">{failed?'讀取失敗，請關閉後再試':'讀取中…'}</p>
- const rounds=[...new Set(value.votes.map(v=>v.round))].map(round=>value.votes.filter(v=>v.round===round))
- const counts={'提名':value.nominations.length,'評分':value.ratings.length,'投票':rounds.length}
+ const rounds=[...new Set(pages.map(v=>v.round))].map(round=>pages.filter(v=>v.round===round))
+ const counts={'提名':value.nominations.length,'評分':value.ratings.length,'投票':loaded?rounds.length+(next!==null?'+':''):'—'}
  const shelf=(items:{film:number,score?:number}[],empty:string)=>items.length?<div className="shelf">{items.map(({film,score})=>{const f=films.find(x=>x.id===film)
   return f&&<button key={film} onClick={()=>onFilm(f)} aria-label={'查看詳情：'+f.title+(score?'，評分 '+score/2+' 星':'')}><span className="art"><Poster film={f}/>{score&&<b>★ {score/2}</b>}</span><strong>{f.title}</strong></button>})}</div>:<p className="club-note">{empty}</p>
  return <div className="profile">
@@ -70,7 +83,8 @@ function MemberPage({id,films,section,onSection,onFilm}:{id:number,films:FilmDat
  <div className="panel" key={section} role="tabpanel">
  {section==='提名'&&shelf(value.nominations.map(film=>({film})),'還沒有提名電影。')}
  {section==='評分'&&shelf(value.ratings,'還沒有具名評分。')}
- {section==='投票'&&(rounds.length?rounds.map(picks=>{const r=picks[0];return <div className="vote-log" key={r.round}><p><strong>{r.parent?'平票對決':r.extra?'限定對決':'電影投票'}</strong>{r.status==='open'&&<em>進行中</em>}<time>{new Date(r.started).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'})}</time></p>{shelf(picks.map(p=>({film:p.film})),'')}</div>}):<p className="club-note">還沒有投票紀錄。</p>)}
+ {section==='投票'&&(rounds.length?rounds.map(picks=>{const r=picks[0];return <div className="vote-log" key={r.round}><p><strong>{r.parent?'平票對決':r.extra?'限定對決':'電影投票'}</strong>{r.status==='open'&&<em>進行中</em>}<time>{new Date(r.started).toLocaleDateString('zh-TW',{timeZone:'Asia/Taipei'})}</time></p>{shelf(picks.map(p=>({film:p.film})),'')}</div>}):loaded&&!voteError?<p className="club-note">還沒有投票紀錄。</p>:null)}
+ {section==='投票'&&<>{loading&&<p>讀取中…</p>}{voteError&&<button onClick={()=>loadVotes(loaded?next:null)}>讀取失敗，重試</button>}{loaded&&next!==null&&!loading&&!voteError&&<button onClick={()=>loadVotes(next)}>載入更多（5 輪）</button>}</>}
  </div>
  </div>
 }
@@ -125,6 +139,7 @@ function video(url:string){
  try{const u=new URL(url),v=u.searchParams.get('v')||u.pathname.split('/').pop()||''
  return /^[a-zA-Z0-9_-]{11}$/.test(v)?v:''}catch{return ''}
 }
+const [club,Club]=useState(false),[profileArchive,ProfileArchive]=useState(false)
 const [data,D]=useState<Data>(blank),[history,H]=useState(false),[modal,M]=useState(''),[mode,L]=useState('login'),[error,E]=useState(''),[busy,B]=useState(false),[film,F]=useState<Partial<FilmData>>({}),[list,A]=useState<FilmData[]>([]),[query,Q]=useState(''),[rev,R]=useState(0)
 const {me,round,films,votes,users}=data,admin=me?.id===1,tie=!!round.parent&&round.status==='open',open=round.status==='open',closed=round.status==='closed',winner=films.find(f=>f.id===round.winner),people=(id:number)=>votes.filter(v=>v.film===id),mine=(id:number)=>people(id).some(v=>v.member===me?.id)
  const pending=round.status==='tie',single=extra||!!round.parent&&(open||closed||pending)
@@ -137,9 +152,38 @@ const ids=open&&draft?.round===round.id?draft.ids.filter(id=>shown.some(f=>f.id=
 const dirty=ids.length!==saved.length||ids.some(id=>!saved.includes(id))
 const when=round.screening?dateLabel(round.screening)+' '+(round.showtime||'時間待定'):'日期待定'
 const top=pool.filter(f=>people(f.id).length&&people(f.id).length===people(pool[0].id).length)
-useEffect(()=>{let live=true
-async function reload(){try{const res=await apiFetch('/api?extra='+Number(extra),{cache:'no-store'});const d=await res.json() as Data;if(live){seen.current[Number(extra)]=d.me?d:undefined;D(d.me?d:{...blank,googleOnly:d.googleOnly});if(!d.me&&me)M('')}}catch{if(live)E('無法更新，請重新整理')}}
-reload();const timer=setInterval(reload,10000);return()=>{live=false;clearInterval(timer)}},[rev,me?.id,extra])
+useEffect(()=>{let live=true,running=false,pendingReload=false
+let current:Data|undefined
+const archive=history||club||profileArchive
+async function reload(full=false){if(running){pendingReload=true;return}if(document.hidden&&!full)return;running=true;try{
+ const path='/api?extra='+Number(extra)+'&archive='+Number(archive)+(!full&&current?.version?'&poll=1&meta='+current.version.meta+'&votesVersion='+current.version.votes:'')
+ const res=await apiFetch(path,{cache:'no-store'});if(!res.ok)throw Error();const d=await res.json() as Data
+ if(live){if(d.me){if(current?.version?.meta!==d.version?.meta){profileCache.clear();if(current?.version)voteHistoryCache.clear();}current=d.unchanged||!d.films?{...current!,...d}:d;seen.current[Number(extra)]=current;D(current)}else{current=undefined;seen.current=[];profileCache.clear();voteHistoryCache.clear();D({...blank,googleOnly:d.googleOnly});if(me)M('')}}
+ }catch{if(live)E('無法更新，請重新整理')}finally{running=false;if(live&&pendingReload){pendingReload=false;void reload()}}}
+ let socket:WebSocket|null=null,retryTimer:ReturnType<typeof setTimeout>,renewTimer:ReturnType<typeof setTimeout>
+ const disconnect=()=>{clearTimeout(retryTimer);clearTimeout(renewTimer);const old=socket;socket=null;if(old){old.onclose=null;old.close()}}
+ const connectLive=()=>{
+  if(!live||document.hidden||!me?.id||socket)return
+  try{socket=liveSocket()}catch{socket=null}
+  if(!socket){retryTimer=setTimeout(connectLive,15000);return}
+  const ws=socket
+  ws.onopen=()=>{if(!live||socket!==ws)return;void reload();renewTimer=setTimeout(()=>{disconnect();connectLive()},270000)}
+  ws.onmessage=e=>{if(!live||socket!==ws)return;try{
+   const msg=JSON.parse(e.data)
+   if(msg.type==='votes'&&current?.version&&msg.version?.meta===current.version.meta&&!running){
+    if(msg.version.votes<=current.version.votes)return
+    current={...current,version:msg.version,votes:msg.votes.filter((v:any)=>v.extra===Number(extra)).map(({extra:_,...v}:any)=>({...v,member:v.uid===current?.me?.id?v.uid:null}))}
+    seen.current[Number(extra)]=current;D(current)
+   }else void reload()
+  }catch{void reload()}}
+  ws.onerror=()=>ws.close()
+  ws.onclose=()=>{if(socket!==ws)return;socket=null;clearTimeout(renewTimer);if(live&&!document.hidden){void reload();retryTimer=setTimeout(connectLive,15000)}}
+ }
+ reload(true);connectLive()
+ const refreshWhenVisible=()=>{if(document.hidden){disconnect();return}void reload();connectLive()}
+ document.addEventListener('visibilitychange',refreshWhenVisible)
+ const timer=setInterval(()=>{if(!document.hidden&&current?.me&&socket?.readyState!==WebSocket.OPEN)void reload()},60000)
+ return()=>{live=false;disconnect();clearInterval(timer);document.removeEventListener('visibilitychange',refreshWhenVisible)}},[rev,me?.id,extra,history,club,profileArchive])
 useEffect(()=>{
  if(!open||!round.deadline)return
  const delay=Date.parse(round.deadline)-Date.now()
@@ -148,8 +192,8 @@ useEffect(()=>{
  return()=>clearTimeout(timer)
 },[open,round.deadline])
 const closer=useRef<ReturnType<typeof setTimeout>>(undefined),[leaving,Leave]=useState(false)
-const [who,Who]=useState(0),[club,Club]=useState(false),[section,Section]=useState<Section>('提名'),[back,Back]=useState(0)
-function openMember(id:number){Who(id);Section('提名');show('成員資料')}
+const [who,Who]=useState(0),[section,Section]=useState<Section>('提名'),[back,Back]=useState(0)
+function openMember(id:number){ProfileArchive(true);Who(id);Section('提名');show('成員資料')}
 function openFilm(f:FilmData){show('電影詳情',f);Back(who)}
 function show(m='',f:Partial<FilmData>={}){
  clearTimeout(closer.current);E('')
@@ -165,11 +209,12 @@ async function act(action:string,extra:object={}){
  const d=await res.json() as {error:string,token:string,secret:string,status?:number,code?:number}
  if(action==='discordTest'){if(res.ok)window.alert('Discord 測試通知已成功送出。');else E(d.error+(d.status?'（HTTP '+d.status+(d.code?'，Discord '+d.code:'')+'）':''));return}
  if(!res.ok){E(d.error);R(n=>n+1);return}
- if(action==='discordAdd'||action==='discordRemove'){R(n=>n+1);return true}
+ if(action==='discordAdd'||action==='discordRemove'||action==='discordToggle'){if(action==='discordToggle')D(prev=>({...prev,discordEnabled:(extra as {enabled?:string}).enabled==='on'}));R(n=>n+1);return true}
+ if(action!=='cast'){profileCache.clear();voteHistoryCache.clear()}
  if(action==='logout')setDraft(null)
  if(action==='logout'){seen.current=[];M('');D(blank);H(false);Club(false);L('login')}
  if(action==='cast'||action==='login'||action==='join'||action==='change'||action==='google'){
- const check=await apiFetch('/api?extra='+Number(isSpecial),{cache:'no-store'})
+ const check=await apiFetch('/api?extra='+Number(isSpecial)+'&archive='+Number(history||club||profileArchive),{cache:'no-store'})
  const current=await check.json() as Data
  if(!current.me){E('登入狀態未建立，請重新整理或使用 Safari／Chrome 開啟網站。');return}
  D(current);setDraft(null)
@@ -222,7 +267,7 @@ const login=data.googleOnly===undefined?<div className="login"><h2>進入放映�
 function tab(special:boolean,archive=false,members=false){
  const place=(h:boolean,e:boolean,c:boolean)=>c?3:h?2:e?1:0
  Way(Math.sign(place(archive,special,members)-place(history,extra,club)))
- H(archive);Club(members)
+ ProfileArchive(false);H(archive);Club(members)
  if(special!==extra){const last=seen.current[Number(special)]
  D(old=>last&&last.me?.id===old.me?.id?last:{...blank,me:old.me,googleOnly:old.googleOnly,users:old.users,films:old.films});Extra(special)}
 }
@@ -289,7 +334,7 @@ return <div className="info" key={f.id}>
  {modal==='我的帳號'&&<><div style={{display:'flex',alignItems:'center',gap:12,marginBottom:8}}><Avatar hash={me?.avatar} name={me?.name} size={48}/><div><p style={{margin:0}}>{me?.name} · {admin?'最高管理員':'會員'}</p><small style={{opacity:.75}}>頭像來源：{me?.hasCustomAvatar?'自訂 Gravatar 信箱':'登入信箱預設'} · <a href="https://gravatar.com/profile" target="_blank" rel="noreferrer">前往 Gravatar 更換頭像</a></small></div></div>{me?.account&&<p className="account-id">Google 帳號　{me.account}</p>}<form className="profileForm" onSubmit={e=>{e.preventDefault();act('profile',Object.fromEntries(new FormData(e.currentTarget)))}}><label>顯示名稱<input required name="name" maxLength={24} defaultValue={me?.name} autoComplete="nickname"/></label><button className="gold" disabled={busy}>儲存名稱</button></form><form className="profileForm" onSubmit={e=>{e.preventDefault();act('gravatar',Object.fromEntries(new FormData(e.currentTarget)))}}><label>自訂 Gravatar Email（選填）<input type="email" name="email" maxLength={254} placeholder="留空則使用登入信箱"/></label><div className="row"><button className="gold" disabled={busy}>儲存頭像信箱</button>{me?.hasCustomAvatar&&<button type="button" disabled={busy} onClick={()=>act('gravatar',{email:''})}>恢復使用登入信箱</button>}</div></form>{!data.googleOnly&&<button onClick={()=>show('設定密碼')}>{me?.legacy?'設定密碼':'修改密碼'}</button>}{admin&&<><h3>會員管理</h3>{users.filter(u=>u.id!==1).map(u=><div className="bar member-row" key={u.id}><div><strong>{u.name}</strong>{u.account&&<small>{u.account}</small>}</div><button onClick={()=>act('toggle',{id:u.id})}>{u.active?'停用':'啟用'}</button></div>)}</>}<button onClick={()=>act('logout')}>登出</button></>}
 {modal==='設定密碼'&&!data.googleOnly&&<form className="passwordForm" onSubmit={e=>{e.preventDefault();act('change',Object.fromEntries(new FormData(e.currentTarget)))}}><p>儲存後，其他裝置會登出。</p>{!me?.legacy&&<input required name="old" type="password" autoComplete="current-password" placeholder="目前密碼" aria-label="目前密碼"/>}{newPassword}<button disabled={busy} className="gold">儲存密碼</button></form>}
 {modal==='管理投票'&&<>
-<details><summary>Discord 通知 · {(data.channels?.length??(data.linked?1:0))} 個頻道</summary>
+<div className="discord-settings"><div className="discord-switch-row"><div><strong>Discord 通知</strong><p>控制是否自動發送通知</p></div><button type="button" role="switch" aria-checked={data.discordEnabled!==false} aria-label="Discord 自動通知" className="discord-switch" disabled={busy} onClick={()=>act('discordToggle',{enabled:data.discordEnabled===false?'on':'off'})}><span/></button></div><p>目前已{data.discordEnabled===false?'停用':'啟用'} Discord 通知</p><details open><summary>已設定的通知頻道 · {(data.channels?.length??(data.linked?1:0))} 個頻道</summary>
 {data.discordError&&<p role="alert">{data.discordError}</p>}
 {(data.channels??(data.linked?[{id:'legacy',name:'電影會公告頻道'}]:[])).map((channel,i)=><div className="discord-channel" key={channel.id}>
  <strong>Webhook {i+1} · {channel.name}</strong>
@@ -299,7 +344,7 @@ return <div className="info" key={f.id}>
  <input name="channelName" maxLength={60} autoComplete="off" placeholder="頻道名稱（例如：電影會公告）" aria-label="頻道名稱"/>
  <input required name="hook" autoComplete="off" type="password" placeholder="Discord 頻道 Webhook 網址" aria-label="Webhook 網址"/>
  <button disabled={busy}><Plus size={16}/> 新增通知頻道</button>
-</form>}</details>
+</form>}</details></div>
 {pending&&<><h3>平票裁決 · 請選出勝片</h3>{top.map(f=><button key={f.id} disabled={busy} onClick={()=>{if(confirm('確定由《'+f.title+'》勝出？'))act('decide',{id:f.id})}}>{f.title} · {people(f.id).length} 票</button>)}</>}
 {closed&&<form onSubmit={e=>{e.preventDefault();act('schedule',Object.fromEntries(new FormData(e.currentTarget)))}}><label>放映日期<input type="date" required name="screening" defaultValue={round.screening||''}/></label><label>放映時間（台灣時間）<input type="time" name="watchTime" defaultValue={round.showtime||''}/></label><button>更新放映時間</button></form>}
 {!closed&&!pending&&<form key={String(round.id)+round.deadline} className="deadline" onSubmit={e=>{
@@ -312,6 +357,7 @@ return <div className="info" key={f.id}>
 <p>結束時間留空可手動結票。{extra||tie?'對決平票由管理員裁決。':'平票自動開啟平票對決，預設手動結票。'}</p>
 <button className="gold" disabled={!pool.length||busy||(extra&&!open&&selected.length<2)}>{open?'更新日期與截止時間':extra?'開始限定對決':'發起投票'}</button>
 {open&&round.deadline&&<button type="button" disabled={busy} onClick={()=>act('deadline',{deadline:null})}>取消時間限制</button>}
+{open&&<p>{data.discordEnabled===false?'Discord 自動通知已停用。':'變更投票截止時間後，將自動重新發送完整 Discord 投票通知。'}</p>}
 {!pool.length&&<p>請先提名至少一部電影。</p>}</form>}
 {open?<>{top.length?<button disabled={busy} onClick={()=>act('close')}>{top.length>1?(single?'結票並進入裁決':'現在結票，開始平票對決'):'現在結票 · '+top[0].title}</button>:<p>尚無人投票。</p>}</>:closed?<><h3>{winner?.title}</h3><p>確認看完後將移出預選池，並保留本輪投票人。</p><button className="gold" onClick={()=>show('加入已看片單',winner)}>已看完，移到已看片單</button></>:null}
 {(open||pending||closed)&&<button onClick={()=>{if(confirm('確定取消本輪？所有電影都會留在預選池。'))act('cancel')}}>取消本輪</button>}</>}

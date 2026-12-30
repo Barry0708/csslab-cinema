@@ -1,3 +1,4 @@
+import {publish} from '../realtime'
 import {searchMovies,lookup} from '../movies'
 import {env} from 'cloudflare:workers'
 import {verifyGoogle} from '../google'
@@ -53,7 +54,9 @@ async function ensureFeedbackStorage(){
  try{
   await env.DB!.batch([
   q('CREATE TABLE IF NOT EXISTS review_reactions (film INTEGER NOT NULL,author INTEGER NOT NULL,member INTEGER NOT NULL,emoji TEXT NOT NULL,PRIMARY KEY(film,author,member,emoji))'),
-  q('CREATE TABLE IF NOT EXISTS review_replies (id INTEGER PRIMARY KEY AUTOINCREMENT,film INTEGER NOT NULL,author INTEGER NOT NULL,member INTEGER NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL)')])
+  q('CREATE TABLE IF NOT EXISTS review_replies (id INTEGER PRIMARY KEY AUTOINCREMENT,film INTEGER NOT NULL,author INTEGER NOT NULL,member INTEGER NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL)'),
+  // Same cache version as reviews, so every open page picks up the change.
+  ...['review_reactions','review_replies'].flatMap(t=>['insert','delete'].map(e=>q(`CREATE TRIGGER IF NOT EXISTS cache_${t}_${e} AFTER ${e.toUpperCase()} ON ${t} BEGIN UPDATE cache_versions SET version=version+1 WHERE kind='meta'; END`)))])
   feedbackReady=true
   return true
  }catch{return false}
@@ -74,7 +77,7 @@ async function feedback(me:number,avatar:(id:number,email:string|null)=>Promise<
    replies:answers.filter(x=>x.review===review).map(({review:_,...x})=>x)})
  }catch{feedbackReady=false;return null}
 }
-async function member(req:Request){
+export async function member(req:Request){
  const key=cookie(req,'club')
  if(!key)return null
  const row=await q('SELECT m.id,'+displayName+' AS name,g.email AS account FROM sessions s JOIN members m ON m.id=s.uid LEFT JOIN google_accounts g ON g.member=m.id WHERE s.token=? AND s.expires>? AND m.active=1'+(googleEnabled()?" AND g.sub IS NOT NULL AND s.name='google'":''),await hash(key),now()).first<{id:number,name:string,account:string|null,customAvatar:string|null}>()
@@ -126,9 +129,11 @@ async function storeDiscord(channels:DiscordChannel[],previous:{payload:string}|
  const result=previous?await q('UPDATE hooks SET payload=? WHERE id=1 AND payload=?',payload,previous.payload).run():await q('INSERT OR IGNORE INTO hooks VALUES(1,?)',payload).run()
  return !!result.meta.changes
 }
+async function notificationsEnabled(){return (await q("SELECT payload FROM hooks WHERE id=2").first<{payload:string}>())?.payload!=='off'}
 async function discordList(){
- try{return {channels:(await discordChannels()).map(({id,name})=>({id,name}))}}
- catch{return {channels:[],discordError:'無法解密既有通知設定，請確認 NOTIFICATION_KEY。'}}
+ const discordEnabled=await notificationsEnabled()
+ try{return {discordEnabled,channels:(await discordChannels()).map(({id,name})=>({id,name}))}}
+ catch{return {discordEnabled,channels:[],discordError:'無法解密既有通知設定，請確認 NOTIFICATION_KEY。'}}
 }
 async function verifyDiscordURL(url:string):Promise<string>{
  const controller=new AbortController()
@@ -187,6 +192,7 @@ async function testDiscord(channelId:string){
 }
 async function notify(id:number){
  try{
+ if(!await notificationsEnabled())return
  const r=await q('SELECT r.*,p.title,p.year,p.poster,p.summary,p.trailer FROM rounds r LEFT JOIN pool p ON r.winner=p.id WHERE r.id=?',id).first<{title:string|null,year:string|null,poster:string|null,summary:string|null,trailer:string|null,winner:number|null,status:string,parent:number,subset:string,deadline:string,screening:string,showtime:string}>()
  if(!r||r.status==='tie')return
  const label=r.parent?'平票對決':r.subset?'限定對決':'電影投票'
@@ -222,7 +228,10 @@ async function notify(id:number){
  }catch{console.warn('Discord notification failed')}
 }
 export async function settle(manual=0,extra=false){
- const due=await q(`SELECT id FROM rounds WHERE status='open' AND subset IS ${extra?'NOT ':''}NULL AND (deadline<=${clock} OR id=?) LIMIT 1`,manual).first<{id:number}>()
+ const channel=extra?'NOT ':''
+ const due=manual
+  ?await q(`SELECT id FROM rounds WHERE status='open' AND subset IS ${channel}NULL AND (deadline<=${clock} OR id=?) LIMIT 1`,manual).first<{id:number}>()
+  :await q(`SELECT id FROM rounds WHERE status='open' AND subset IS ${channel}NULL AND deadline<=${clock} LIMIT 1`).first<{id:number}>()
  if(!due)return false
  const [result]=await env.DB!.batch([q(`WITH totals AS (SELECT film,count(*) n FROM choices WHERE film IN (SELECT id FROM pool WHERE removed=0 AND watched IS NULL) AND round=? GROUP BY film),
  leaders AS (SELECT film FROM totals WHERE n=(SELECT max(n) FROM totals))
@@ -231,7 +240,7 @@ export async function settle(manual=0,extra=false){
  winner=CASE WHEN (SELECT count(*) FROM leaders)=1 THEN (SELECT film FROM leaders LIMIT 1) END
  WHERE id=? AND status='open' AND (deadline<=${clock} OR id=?)`,due.id,due.id,manual),
  q("INSERT INTO rounds(status,started,parent,screening,showtime,subset) SELECT 'open',?,id,screening,showtime,subset FROM rounds WHERE id=? AND status='runoff' AND NOT EXISTS(SELECT 1 FROM rounds WHERE parent=?)",now(),due.id,due.id)])
- if(result.meta.changes)await notify(due.id)
+ if(result.meta.changes){await publish({type:"invalidate"});await notify(due.id)}
  return !!result.meta.changes
 }
 // Member pages are visible to every signed-in member. Emails only feed the avatar hash, and
@@ -252,13 +261,17 @@ async function memberList(){
 async function memberProfile(id:number){
  const person=await q('SELECT m.id,'+displayName+' AS name,g.email AS email '+memberFrom+' WHERE m.id=? AND m.active=1',id).first<{id:number,name:string,email:string|null}>()
  if(!person)return null
- const [nominations,reviews,votes]=await env.DB!.batch([
+ const [nominations,reviews]=await env.DB!.batch([
  q('SELECT id FROM pool WHERE author=? AND removed=0 ORDER BY id DESC',id),
- q('SELECT r.film,r.score FROM reviews r JOIN pool p ON p.id=r.film WHERE r.member=? AND r.anonymous=0 AND p.removed=0 ORDER BY r.updated DESC',id),
- q("SELECT r.id AS round,r.status,r.started,r.parent,CASE WHEN r.subset IS NULL THEN 0 ELSE 1 END AS extra,c.film FROM choices c JOIN rounds r ON r.id=c.round JOIN pool p ON p.id=c.film WHERE c.member=? AND r.status<>'cancelled' AND p.removed=0 ORDER BY r.id DESC,c.rowid",id)])
+ q('SELECT r.film,r.score FROM reviews r JOIN pool p ON p.id=r.film WHERE r.member=? AND r.anonymous=0 AND p.removed=0 ORDER BY r.updated DESC',id)])
  const rated=reviews.results as {film:number,score:number|null}[]
  const avatar=await (await memberAvatars())(person.id,person.email)
- return {id:person.id,name:person.name,avatar,nominations:(nominations.results as {id:number}[]).map(x=>x.id),ratings:rated.filter(x=>x.score),reviewCount:rated.length,votes:votes.results}
+ return {id:person.id,name:person.name,avatar,nominations:(nominations.results as {id:number}[]).map(x=>x.id),ratings:rated.filter(x=>x.score),reviewCount:rated.length}
+}
+async function memberVotePage(id:number,before:number){
+ const rows=await q("WITH page AS MATERIALIZED (SELECT DISTINCT c.round FROM choices c JOIN rounds r ON r.id=c.round JOIN pool p ON p.id=c.film WHERE c.member=? AND c.round<? AND r.status NOT IN ('open','cancelled') AND p.removed=0 ORDER BY c.round DESC LIMIT 6) SELECT r.id AS round,r.status,r.started,r.parent,CASE WHEN r.subset IS NULL THEN 0 ELSE 1 END AS extra,c.film FROM page JOIN choices c ON c.round=page.round AND c.member=? JOIN rounds r ON r.id=c.round JOIN pool p ON p.id=c.film WHERE p.removed=0 ORDER BY r.id DESC,c.rowid",id,before,id).all<{round:number}>()
+ const ids=[...new Set(rows.results.map(r=>r.round))]
+ return {votes:rows.results.filter(r=>ids.slice(0,5).includes(r.round)),next:ids.length>5?ids[4]:null}
 }
 export async function GET(req:Request){
  await initialize()
@@ -284,25 +297,47 @@ export async function GET(req:Request){
  return reply({names:rows.results.map(x=>x.name)})
  }
  if(params.has('members'))return reply({members:await memberList()})
+ if(params.has('memberVotes'))return reply(await memberVotePage(Number(params.get('memberVotes'))||0,Number(params.get('before'))||Number.MAX_SAFE_INTEGER))
  if(params.has('member')){
   const profile=await memberProfile(Number(params.get('member'))||0)
   return profile?reply(profile):fail('找不到這位成員')
  }
+ const archive=params.get('archive')!=='0'
+ const versions=await q('SELECT kind,version FROM cache_versions').all<{kind:string,version:number}>()
+ const version=Object.fromEntries(versions.results.map(r=>[r.kind,r.version]))
+ const poll=params.get('poll')==='1'&&params.get('meta')===String(version.meta)
+ if(poll&&params.get('votesVersion')===String(version.votes))return reply({me,version,unchanged:true})
  const [films,round,votes,users,reviews]=await env.DB!.batch([
- q(`SELECT p.*,${displayName} AS name,${eligible} AS eligible FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN rounds r ON r.id=(SELECT max(id) FROM rounds WHERE subset ${channel}) WHERE removed=0 ORDER BY watched DESC,p.id DESC`),
+ poll?q("SELECT NULL WHERE 0"):q(`WITH current_round AS MATERIALIZED (
+  SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1
+ ), vote_totals AS MATERIALIZED (
+  SELECT c.film,count(*) AS n FROM choices c JOIN pool candidate ON candidate.id=c.film
+  WHERE c.round=(SELECT parent FROM current_round) AND candidate.removed=0 AND candidate.watched IS NULL
+  GROUP BY c.film
+ ), leaders AS MATERIALIZED (
+  SELECT film FROM vote_totals WHERE n=(SELECT max(n) FROM vote_totals)
+ )
+ SELECT p.*,${displayName} AS name,
+  (r.subset IS NULL OR p.id IN (SELECT value FROM json_each(r.subset)))
+  AND (r.parent IS NULL OR p.id IN (SELECT film FROM leaders)) AS eligible
+ FROM pool p JOIN members m ON p.author=m.id LEFT JOIN google_accounts g ON g.member=m.id
+ LEFT JOIN current_round r ON 1=1 WHERE p.removed=0 ${archive?'':'AND p.watched IS NULL'} ORDER BY p.watched DESC,p.id DESC`),
  q(`SELECT * FROM rounds WHERE subset ${channel} ORDER BY id DESC LIMIT 1`),
- q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member,b.member AS _uid,g.email AS _email,"+displayName+" AS name FROM choices b JOIN rounds r ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id WHERE (r.status IN ('open','tie','closed') AND r.subset "+channel+") OR (r.status='done' AND r.winner=b.film) ORDER BY b.rowid",me.id),
- q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id WHERE ?=1',me.id),
- q("SELECT r.rowid AS _id,r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name,CASE WHEN r.anonymous=1 THEN NULL ELSE g.email END AS _email FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id)])
+ // Archived rounds are never shown here. Starting from rounds (CROSS JOIN pins that order) reads
+ // only the votes of the other rounds instead of the whole history on every refresh.
+ q("SELECT b.film, CASE WHEN b.member=? THEN b.member END AS member,b.member AS _uid,g.email AS _email,"+displayName+" AS name FROM rounds r CROSS JOIN choices b ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id WHERE r.status IN ('open','tie','closed') AND r.subset "+channel+" ORDER BY b.rowid",me.id),
+ !poll&&me.id===1?q('SELECT m.id,'+displayName+' AS name,m.active,g.email AS account FROM members m LEFT JOIN google_accounts g ON g.member=m.id'):q('SELECT NULL AS id WHERE 0'),
+ !poll&&archive?q("SELECT r.rowid AS _id,r.film,CASE WHEN r.anonymous=0 OR r.member=? THEN r.member ELSE NULL END AS member,r.score,r.body,r.updated,r.anonymous,CASE WHEN r.anonymous=1 THEN '匿名' ELSE "+displayName+" END AS name,CASE WHEN r.anonymous=1 THEN NULL ELSE g.email END AS _email FROM reviews r JOIN members m ON m.id=r.member LEFT JOIN google_accounts g ON g.member=m.id ORDER BY r.updated DESC",me.id):q("SELECT NULL WHERE 0")])
  const avatarMap=new Map<number,string>()
  if(await ensureAvatarStorage()){
   try{for(const a of (await q('SELECT member,hash FROM member_avatars').all<{member:number,hash:string}>()).results)avatarMap.set(a.member,a.hash)}catch{avatarReady=false}
  }
- const respond=await feedback(me.id,async(id,email)=>avatarMap.get(id)||await gravatarHash(email))
+ const respond=poll||!archive?null:await feedback(me.id,async(id,email)=>avatarMap.get(id)||await gravatarHash(email))
  const safeReviews=await Promise.all((reviews.results as Record<string,unknown>[]).map(async({_email,_id,...r})=>({...r,...(respond?{id:Number(_id),...respond(Number(_id))}:{}),avatar:r.anonymous?null:(avatarMap.get(Number(r.member))||await gravatarHash(typeof _email==='string'?_email:null))})))
  const safeVotes=await Promise.all((votes.results as Record<string,unknown>[]).map(async({_uid,_email,...v})=>({...v,uid:Number(_uid),avatar:avatarMap.get(Number(_uid))||await gravatarHash(typeof _email==='string'?_email:null)})))
+ if(poll)return reply({me,version,round:round.results[0]||{},votes:safeVotes})
  const discord=me.id===1?await discordList():{channels:[]}
- return reply({me,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:safeVotes,users:users.results,reviews:safeReviews})
+ return reply({me,version,googleOnly:googleEnabled(),linked:discord.channels.length>0,...discord,films:films.results,round:round.results[0]||{},votes:safeVotes,users:users.results,reviews:safeReviews})
 }
 export async function POST(req:Request){
  await initialize()
@@ -385,6 +420,11 @@ export async function POST(req:Request){
  const me=await member(req)
  if(!me)return fail('請重新登入')
  const admin=me.id===1
+ if(admin&&action==='discordToggle'){
+  if(b.enabled!=='on'&&b.enabled!=='off')return fail('通知設定無效')
+  await q('INSERT INTO hooks(id,payload) VALUES(2,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',b.enabled).run()
+  return reply({})
+ }
  if(admin&&action==='discordTest')return testDiscord(val('channelId',80)||'legacy')
  if(admin&&(action==='discordAdd'||action==='discordRemove'||action==='discord')){
   try{
@@ -461,6 +501,7 @@ export async function POST(req:Request){
  }
  if(['start','deadline','cast','cancel','watch'].includes(action))await settle(0,extra)
  let sql
+ let deadlineChanged=false
  if(action==='add'||(action==='edit'&&admin)){
  const title=val('title'),year=val('year',4),summary=val('summary',4000),poster=val('poster',600),link=val('link',600),trailer=val('trailer',600)
  if(!title)return fail('請填寫片名')
@@ -502,6 +543,7 @@ export async function POST(req:Request){
  const deadline=b.deadline?new Date(b.deadline):null
  if(deadline&&(!Number.isFinite(deadline.getTime())||deadline.getTime()<=Date.now()))return fail('結束時間必須晚於現在')
  const iso=deadline?.toISOString()||null
+ if(action==='deadline'){const old=await q("SELECT deadline FROM rounds WHERE id=? AND status='open'",round).first<{deadline:string|null}>();deadlineChanged=!!old&&old.deadline!==iso}
  sql=action==='start'?q("INSERT INTO rounds(status,started,deadline,screening,showtime,subset) SELECT 'open',?,?,?,?,? WHERE "+idle+" AND EXISTS(SELECT 1 FROM pool WHERE removed=0 AND watched IS NULL)",now(),iso,day||null,at||null,extra?JSON.stringify(ids):null):
  q(`UPDATE rounds SET deadline=?,showtime=CASE WHEN ? THEN ? ELSE showtime END,screening=CASE WHEN ? THEN ? ELSE screening END WHERE id=? AND status='open' AND (deadline IS NULL OR deadline>${clock})`,iso,Object.hasOwn(b,"watchTime")?1:0,at||null,Object.hasOwn(b,"screening")?1:0,day||null,round)
  }
@@ -519,8 +561,18 @@ export async function POST(req:Request){
  }
  if(!sql)return fail('沒有操作權限')
  const result=await sql.run()
- if(result.meta.changes&&(action==='start'||action==='decide'))await notify(action==='start'?Number(result.meta.last_row_id):round)
+ if(result.meta.changes&&(action==='start'||action==='decide'||(action==='deadline'&&deadlineChanged)))await notify(action==='start'?Number(result.meta.last_row_id):round)
  return result.meta.changes?reply({}):fail(action==='vote'?'投票已截止或你已經投過票':action==='add'||action==='edit'?'已有相同電影':'請確認票數、投票狀態或是否已投票')
 }
 
 
+
+// One shared snapshot for both voting views; no account emails or session data are broadcast.
+export async function liveVoteSnapshot(){
+ const [versions,rows]=await env.DB!.batch([
+ q('SELECT kind,version FROM cache_versions'),
+ q("SELECT b.film,b.member AS uid,"+displayName+" AS name,g.email AS email,a.hash AS avatar,CASE WHEN r.subset IS NULL THEN 0 ELSE 1 END AS extra FROM rounds r CROSS JOIN choices b ON b.round=r.id JOIN members m ON m.id=b.member LEFT JOIN google_accounts g ON g.member=m.id LEFT JOIN member_avatars a ON a.member=m.id WHERE r.status IN ('open','tie','closed') ORDER BY b.rowid")])
+ const version=Object.fromEntries((versions.results as any[]).map(r=>[r.kind,r.version]))
+ const votes=await Promise.all((rows.results as any[]).map(async({email,avatar,...v})=>({...v,avatar:avatar||await gravatarHash(email)})))
+ return {type:'votes',version,votes}
+}
